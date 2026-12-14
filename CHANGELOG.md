@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.3.0 (2026-12-14)
+
+Turn highlights from your last run into a playable **Encore**. Follow the band's beat, save a favorite take for each map, or pass the Playdate to a friend and compete on the same recording.
+
+- Open **Mode** in the system menu for Practice, Soundcheck, Daily Set, Album, Remix and Encore. Try three combos in 45 seconds in Soundcheck, or start Remix at the wave 15 boss.
+- Tap ↑ to swap gear or hold it to browse. Pin a combo partner with Ⓑ. After a run, check your local rank and the points you need to move up.
+- Look for the Viper on the new launcher card. The [artwork collection](https://github.com/t1miller/chopperdown-playdate/tree/v1.3.0/docs/media/store) includes gameplay screenshots and looping demos.
+- Fixed a startup timeout by loading precomputed sprites in batches. Optimized terrain, effects and vehicle fire. The full band now streams its backing tracks while featured lines and interactive cues play live.
+
+**Known performance limits.** The game targets 30 FPS. On a scripted Playdate run, the boss averaged 25.7 FPS and the jeep encounter averaged 23.1 FPS. Map and mode changes can still pause briefly.
+
+Changes from #9 and #10.
+
 ## v1.2.0 (2026-12-07)
 
 The first release from GitHub: everything since version 1.1.
