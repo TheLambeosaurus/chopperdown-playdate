@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.3.0 (2026-12-14)
+
+- Add musical encores, arcade modes, performance fixes and store artwork (#10)
+- README: a gameplay GIF and screenshots (#9)
+
 ## v1.2.0 (2026-12-07)
 
 The first release from GitHub: everything since version 1.1.
