@@ -8,105 +8,72 @@ import 'settings'
 
 local gfx <const> = playdate.graphics
 local rand <const>, floor <const> = math.random, math.floor
-local cos <const>, sin <const>, rad <const> = math.cos, math.sin, math.rad
+local sin <const> = math.sin
 
--- ------------------------------------------------------------------ rain
-
-local DROPS <const> = 36
-
--- slanted streaks falling in front of everything
-class("RainOverlay").extends(gfx.sprite)
-
-function RainOverlay:init()
-    RainOverlay.super.init(self)
-    self.drops = {}
-    for i = 1, DROPS do
-        self.drops[i] = {x = rand(0, DISPLAY_WIDTH + 40), y = rand(-20, DISPLAY_HEIGHT), len = rand(6, 12), speed = rand(9, 14)}
-    end
-    self:setIgnoresDrawOffset(true)
-    self:setCenter(0, 0)
-    self:setSize(DISPLAY_WIDTH, DISPLAY_HEIGHT - Hud.HEIGHT)
-    self:moveTo(0, 0)
-    self:setZIndex(Z.WEATHER)
-    self:add()
-end
-
-function RainOverlay:update()
-    for _, d in ipairs(self.drops) do
-        d.x -= d.speed / 3
-        d.y += d.speed
-        if d.y > self.height then
-            d.y, d.x = rand(-20, 0), rand(0, DISPLAY_WIDTH + 40)
+-- A single scrolling mask. Paint the wraparound copies once so the sprite
+-- compositor clips to the viewport in one pass, even during camera shake.
+local layers = {}
+local W,H = DISPLAY_WIDTH, DISPLAY_HEIGHT - Hud.HEIGHT
+local function weather(kind)
+    if layers[kind] then return layers[kind] end
+    local img = gfx.image.new(W*2,H*2,gfx.kColorClear)
+    gfx.pushContext(img)
+    gfx.setColor(kind=="rain" and gfx.kColorBlack or gfx.kColorWhite)
+    for i=1,2 do
+        for _=1,kind=="rain" and 18 or 20 do
+            local x,y=rand(5,W-5),rand(3,H-13)
+            for dx=0,W,W do
+                for dy=0,H,H do
+                    local px,py=x+dx,y+dy
+                    if kind=="rain" then
+                        gfx.drawLine(px,py,px-2-i,py+6+3*i)
+                    elseif kind=="ash" then
+                        gfx.fillRect(px,py,i,1)
+                        if i==2 then gfx.fillRect(px+1,py+1,1,1) end
+                    elseif i==2 then
+                        gfx.fillRect(px-2,py,5,1)
+                        gfx.fillRect(px,py-2,1,5)
+                    else
+                        gfx.fillRect(px,py,1,1)
+                    end
+                end
+            end
         end
     end
-    -- (one redraw of the whole thing: dirtying each drop's spot made the
-    -- Playdate call draw for every spot, 80 times a frame)
-    self:markDirty()
+    gfx.popContext()
+    layers[kind]=img
+    return img
 end
 
-function RainOverlay:draw()
-    gfx.setColor(gfx.kColorBlack)
-    gfx.setLineWidth(1)
-    for _, d in ipairs(self.drops) do
-        gfx.drawLine(d.x, d.y, d.x - d.len / 3, d.y + d.len)
-    end
-end
-
--- ------------------------------------------------------------------ snow
-
-local FLAKES <const> = 40
-
--- big soft flakes drifting down, swaying
+class("RainOverlay").extends(gfx.sprite)
 class("SnowOverlay").extends(gfx.sprite)
-
--- ash: grey flecks and specks falling slower, for Ember Crags
+local function setup(s,kind)
+    s.frame=0
+    s:setIgnoresDrawOffset(true)
+    s:setCenter(0,0)
+    s:setImage(weather(kind))
+    if kind~="rain" then s:setImageDrawMode(gfx.kDrawModeXOR) end
+    s:moveTo(0,0)
+    s:setZIndex(Z.WEATHER)
+    s:add()
+end
+function RainOverlay:init()
+    RainOverlay.super.init(self)
+    setup(self,"rain")
+end
 function SnowOverlay:init(ash)
     SnowOverlay.super.init(self)
     self.ash = ash
-    self.flakes = {}
-    for i = 1, FLAKES do
-        self.flakes[i] = {x = rand(0, DISPLAY_WIDTH), y = rand(-10, DISPLAY_HEIGHT), speed = 0.6 + rand() * 1.0,
-                          phase = rand() * 6, size = rand(1, 2)}
-    end
-    self.frame = 0
-    self:setIgnoresDrawOffset(true)
-    self:setCenter(0, 0)
-    self:setSize(DISPLAY_WIDTH, DISPLAY_HEIGHT - Hud.HEIGHT)
-    self:moveTo(0, 0)
-    self:setZIndex(Z.WEATHER)
-    self:add()
+    setup(self,ash and "ash" or "snow")
 end
-
+function RainOverlay:update()
+    self.frame += 1
+    self:moveTo(-((3*self.frame)%W), (10*self.frame)%H-H)
+end
 function SnowOverlay:update()
     self.frame += 1
-    for _, f in ipairs(self.flakes) do
-        f.y += self.ash and f.speed * 0.6 or f.speed
-        f.x += math.sin(self.frame / 25 + f.phase) * 0.5 - 0.15
-        if f.y > self.height then f.y, f.x = rand(-10, 0), rand(0, DISPLAY_WIDTH + 30) end
-        if f.x < -4 then f.x = DISPLAY_WIDTH end
-    end
-    self:markDirty()
-end
-
-function SnowOverlay:draw()
-    -- Flakes are thin crosses and single dots, inverted against whatever is
-    -- behind them, so they show on snow and sky alike and never look like
-    -- the helicopters' solid square bullets.
-    gfx.setColor(gfx.kColorXOR)
-    for _, f in ipairs(self.flakes) do
-        local x, y = floor(f.x), floor(f.y)
-        if self.ash then
-            gfx.fillRect(x, y, f.size, 1)              -- a fleck of ash, tumbling
-            if f.size == 2 then gfx.fillRect(x + 1 - (floor(f.y / 9) % 2) * 2, y + 1, 1, 1) end
-        elseif f.size == 2 then
-            gfx.fillRect(x - 2, y, 5, 1)
-            gfx.fillRect(x, y - 2, 1, 2)
-            gfx.fillRect(x, y + 1, 1, 2)
-        else
-            gfx.fillRect(x, y, 1, 1)
-        end
-    end
-    gfx.setColor(gfx.kColorBlack)
+    local t=self.frame
+    self:moveTo(floor(sin(t/26)*9-t*0.16)%W-W, floor(self.ash and t*0.65 or t*1.2)%H-H)
 end
 
 -- ------------------------------------------------------------ fog

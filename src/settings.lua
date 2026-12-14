@@ -134,7 +134,7 @@ Settings.DEFS = {
     {key = "bandPerMap", label = "A band for each map", choices = {"on", "off"}, default = "on"},
     -- by map: the map's own songs (Level.songs), taking turns; by wave: every
     -- song in turn; or one song all the time
-    {key = "bandSong", label = "Band song", choices = {"by map", "by wave", "hava nagila", "sumer", "hidden past", "agincourt", "mountain king", "skaters waltz", "jingle bells", "tico tico", "day o", "elephant", "drunken sailor", "sailors hornpipe", "aquarium", "scotland the brave", "bald mountain", "danse macabre", "saints", "turkey in the straw", "cotton eye joe", "bumblebee", "valkyries", "morning mood", "clair de lune", "zarathustra", "hey diddle diddle"},
+    {key = "bandSong", label = "Band song", choices = {"by map", "by wave", "sumer", "hidden past", "agincourt", "mountain king", "skaters waltz", "jingle bells", "tico tico", "day o", "elephant", "drunken sailor", "sailors hornpipe", "aquarium", "scotland the brave", "bald mountain", "danse macabre", "saints", "turkey in the straw", "cotton eye joe", "bumblebee", "valkyries", "morning mood", "clair de lune", "zarathustra", "hey diddle diddle"},
         default = "by map"},
     {key = "songWaves", label = "  by wave: switch every", choices = {1, 2, 3, 5}, default = 2, unit = " waves"},
     {key = "bandGap", label = "Time between creatures", choices = {2, 5, 10, 20, 40}, default = 5, unit = " s"},
@@ -148,7 +148,9 @@ end
 
 local values = {}
 
+Settings.revision = 0
 local function load()
+    Settings.revision += 1
     local saved = Save.get("settings") or {}
     values = {}
     for _, def in pairs(byKey) do
@@ -164,7 +166,7 @@ end
 
 function Settings.get(key)
     local def = byKey[key]
-    assert(def, "unknown setting " .. tostring(key))
+    if not def then error("unknown setting " .. tostring(key)) end
     return values[key]
 end
 
@@ -175,6 +177,8 @@ end
 
 function Settings.set(key, value)
     assert(byKey[key], "unknown setting " .. tostring(key))
+    if Debug and Debug.game and Settings.competitive[key] then Debug.game.practice,Debug.game.assisted=true,true end
+    Settings.revision += 1
     values[key] = value
     Save.set("settings", table.shallowcopy(values))
     if (key == "gcTime" or key == "gcScaling" or key == "gcMode") and GC then GC.apply() end
@@ -183,6 +187,7 @@ end
 
 -- back to the defaults (tests; "Reset save data" clears them too)
 function Settings.reset()
+    Settings.revision += 1
     for _, def in pairs(byKey) do values[def.key] = def.default end
     Save.set("settings", nil)
     if Balance then Balance.apply(values.weaponBalance) end
@@ -200,3 +205,29 @@ function Settings.format(def, value)
 end
 
 load()
+
+-- Old development saves can carry tuning into a release. Use stock rules
+-- for ranked play without overwriting the preferences on disk.
+Settings.competitive = {}
+for _, key in ipairs({
+    "gatling", "gatlingDegreesPerShot", "gatlingOverheat", "dig", "digDepth", "digDamage",
+    "jeepRide", "jeepSpeed", "siren", "sirenSeconds", "crateSteer", "crateSteerStrength",
+    "hotwire", "hotwireSeconds", "hotwireChance", "heliStyle", "heliHover", "heliLeave",
+    "vehicleGun", "vehicleArmor", "carGatling", "carGatlingRate", "chopperMinigun",
+    "chopperMinigunRate", "vehicleCrates", "jetpack", "jetFuel", "jetRefill",
+    "crawl", "crawlSpeed", "digCrawl", "airDuck", "autoAim", "weaponBalance", "mapWeapons",
+}) do Settings.competitive[key] = true end
+
+function Settings.beginRun()
+    local practice = Debug.godMode or Debug.infiniteAmmo or Debug.freezeEnemies or Debug.speed ~= "1x"
+        or Debug.sky ~= "auto" or Debug.crateRate ~= "2x" or Debug.showHitboxes
+    for key in pairs(Settings.competitive) do
+        if DEBUG_PANEL then
+            if values[key] ~= byKey[key].default then practice = true end
+        else
+            values[key] = byKey[key].default
+        end
+    end
+    Balance.apply(values.weaponBalance)
+    return practice
+end

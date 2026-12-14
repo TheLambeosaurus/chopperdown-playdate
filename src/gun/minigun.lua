@@ -113,7 +113,7 @@ function MiniGun:init(fireIntervalMS, ammo, scale, mount)
     self.shownAngle = nil
     self.paused = false   -- set by the helicopter while it's stunned
 
-    self:addState("shoot", nil, nil, {frames = {1,1,1,2,2,2,3,3,3,4,4,4,5,5,5,6,6,6}, loop = true})
+    self:addState("shoot", nil, nil, {tickStep = 3, frames = {1,2,3,4,5,6}, loop = true})
     self:addState("hit", nil, nil, {frames = {7,7,7}, loop = false, nextAnimation = "shoot"})
     self:setZIndex(Z.GUN)
     self:changeState("shoot", true)
@@ -148,13 +148,22 @@ function MiniGun:track(heliX, heliY, facingLeft, tilted, targetX, targetY)
         mount = tilted and mounts.rightTilted or mounts.right
     end
     local s = self.scale
-    self:moveTo(
-        heliX + mount.x * s + self.barrelX * s * cos(rad(self.angle)),
-        heliY + mount.y * s + self.barrelY * s * sin(rad(self.angle))
-    )
+    local x, y = heliX + mount.x * s, heliY + mount.y * s
+    if not self.turret then
+        local a = rad(self.angle)
+        x, y = x + self.barrelX * s * cos(a), y + self.barrelY * s * sin(a)
+    end
+    self:moveTo(x, y)
 
     self.angle = self.fixedAngle or angleTo(self.x, self.y, targetX, targetY)
-    local snapped = floor(self.angle / ROTATION_STEP + 0.5) * ROTATION_STEP
+    -- Exact aim is used above and for every shot. The little turret
+    -- only needs a coarser visual rotation when the frame is busy.
+    local game = Debug.game
+    local screenX = x + (game and game.offsetX or 0)
+    self.offscreen = screenX < -32 or screenX > DISPLAY_WIDTH + 32 or y < -32 or y > DISPLAY_HEIGHT + 32
+    if self.offscreen then return end
+    local step = game and game.busy and 12 or ROTATION_STEP
+    local snapped = floor(self.angle / step + 0.5) * step
     if snapped ~= self.shownAngle then
         self.shownAngle = snapped
         self:setTurn(snapped)
@@ -186,5 +195,5 @@ function MiniGun:update()
             self:fireOnce()
         end
     end
-    updateEnemyAnimation(self)
+    if not self.offscreen then updateEnemyAnimation(self) end
 end

@@ -33,6 +33,7 @@ function MurkyWater:init(x1, x2, surfaceY, floorY)
     self:setImage(img)
     self:setCenter(0, 0)
     self:moveTo(x1, surfaceY - 1)
+    self:setUpdatesEnabled(false)
     self:setZIndex(Z.PLAYER + 1)   -- in front of the player's legs
     self:add()
 end
@@ -136,7 +137,7 @@ function SwampGas:init(x, surfaceY)
     SwampGas.super.init(self)
     self.tag = "prop"
     self.baseX, self.surface = x, surfaceY
-    self.state, self.t = "rest", rand(GAS_REST_MIN, GAS_REST_MAX)
+    self.state, self.t = "rest", Rngs.hazards:random(GAS_REST_MIN, GAS_REST_MAX)
     self:setSize(GAS_R * 2 + 4, GAS_R * 2 + 4)
     self:setCenter(0.5, 1)
     self:moveTo(x, surfaceY + 3)
@@ -186,7 +187,7 @@ function SwampGas:pop()
 end
 
 function SwampGas:rest()
-    self.state, self.t = "rest", rand(GAS_REST_MIN, GAS_REST_MAX)
+    self.state, self.t = "rest", Rngs.hazards:random(GAS_REST_MIN, GAS_REST_MAX)
     self:setVisible(false)
     self:clearCollideRect()
 end
@@ -199,7 +200,7 @@ function SwampGas:hit()
         Effects.blast(x, y, 26)
         Sfx.explosion()
         Effects.shake(6, 3)
-        local shot = {ammo = {damage = GAS_DAMAGE, isPlayerShooting = true}, lit = true}
+        local shot = {ammo = {damage = GAS_DAMAGE, kind = "gas", isPlayerShooting = true}, lit = true}
         for _, s in ipairs(gfx.sprite.getAllSprites()) do
             local tag = s.tag
             local bx, by, bw, bh = s:getBounds()
@@ -211,7 +212,7 @@ function SwampGas:hit()
         end
         local p = Player.current
         if p and abs(p.position.x - x) < 30 and abs(p.position.y - 15 - y) < 30 then
-            p:hit({ammo = {damage = GAS_PLAYER_DAMAGE}})
+            p:hit({ammo = {source = "Swamp gas", damage = GAS_PLAYER_DAMAGE}})
         end
     else
         Effects.smoke(x, y, 4, 4)
@@ -270,7 +271,7 @@ function Gator:init(pool)
     self.state, self.t = "lurk", 0
     self.dir = 1
     self:setCenter(0.5, 1)
-    self:moveTo(rand(pool.x1 + 24, pool.x2 - 24), pool.surface + 5)
+    self:moveTo(Rngs.hazards:random(pool.x1 + 24, pool.x2 - 24), pool.surface + 5)
     self:setZIndex(Z.PLAYER + 2)
     self:add()
 end
@@ -279,10 +280,11 @@ function Gator:update()
     local p = Player.current
     if self.state == "lurk" then
         -- drifts slowly along the pool
-        if rand(90) == 1 then self.dir = -self.dir end
+        if Rngs.hazards:random(90) == 1 then self.dir = -self.dir end
         local x = self.x + self.dir * 0.15
         if x < self.pool.x1 + 24 or x > self.pool.x2 - 24 then self.dir = -self.dir else self:moveTo(x, self.y) end
         if p and not p.vehicle and self.pool:contains(p.position.x) and abs(p.position.x - self.x) < GATOR_REACH + 20 then
+            self:setZIndex(Z.WEATHER + 1)
             self.state, self.t = "open", 0
             self.dir = p.position.x < self.x and -1 or 1
             self:setImage(GATOR_IMAGES[2], self.dir < 0 and gfx.kImageFlippedX or gfx.kImageUnflipped)
@@ -293,9 +295,10 @@ function Gator:update()
             self:setImage(GATOR_IMAGES[1], self.dir < 0 and gfx.kImageFlippedX or gfx.kImageUnflipped)
             Effects.splash(self.x + self.dir * 18, self.y)
             if p and abs(p.position.x - (self.x + self.dir * 16)) < GATOR_REACH and abs(p.position.y - self.y) < 24 then
-                p:hit({ammo = {damage = GATOR_DAMAGE}})
+                p:hit({ammo = {source = "Alligator", damage = GATOR_DAMAGE}})
                 Popup(p.position.x, p.position.y - 40, {"SNAP!"})
             end
+            self:setZIndex(Z.PLAYER + 2)
             self.state, self.t = "rest", 0
         end
     else

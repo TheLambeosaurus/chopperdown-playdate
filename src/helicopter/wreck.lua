@@ -32,7 +32,7 @@ end
 
 -- centerX: where it hit; groundY: the ground's surface there; kind:
 -- what crashed ("gunship" or "boss")
-function Wreck:init(centerX, groundY, kind)
+function Wreck:init(centerX, groundY, kind, guaranteed)
     Wreck.super.init(self)
     IMAGE = IMAGE or wreckImage()
     self.tag = "wall"           -- blocks bullets and the player like scenery
@@ -42,7 +42,8 @@ function Wreck:init(centerX, groundY, kind)
     self.meter = nil
     -- only some gunship wrecks can be hotwired (Settings "hotwireChance");
     -- those throw off sparks so you can tell
-    if Hotwire.allowed(kind or "gunship") and (kind == "boss" or rand() < Settings.get("hotwireChance")) then
+    if Hotwire.allowed(kind or "gunship") and (kind == "boss" or guaranteed or Rngs.wrecks:chance(Settings.get("hotwireChance"))) then
+        Crank.watch(self)
         self.hotwire = 0   -- 0..1 toward getting it running
         if kind == "boss" then self.lifeLeft *= 2 end
     end
@@ -62,6 +63,12 @@ function Wreck:init(centerX, groundY, kind)
             self.tag = "wreck"
         end
     end
+end
+
+function Wreck:remove()
+    self.expired = true
+    Crank.forget(self)
+    Wreck.super.remove(self)
 end
 
 function Wreck:update()

@@ -59,13 +59,15 @@ end
 
 local s = Score.new()
 local points, lines = s:kill("gunship", {})
+T.eq(s.bestCombo,1,"first kill paid x1")
 T.eq(points, 100, "first kill: base points")
 T.eq(lines[1], "+100", "pop-up shows the points")
 T.eq(s.combo, 2, "combo grows")
 points, lines = s:kill("gunship", {"AIRBORNE"})
-T.eq(points, (100 + 250) * 2, "bonus and combo multiply")
+T.eq(s.bestCombo,2,"second kill paid x2")
+T.eq(points, (100 + 75) * 2, "bonus and combo multiply")
 T.eq(lines[1], "+200  x2", "pop-up shows the multiplier")
-T.eq(lines[2], "+500 AIRBORNE", "bonus pop-up")
+T.eq(lines[2], "+150 AIRBORNE", "bonus pop-up")
 for _ = 1, 10 do s:kill("gunship", {}) end
 T.eq(s.combo, Score.MAX_COMBO, "combo caps")
 s:playerHurt()

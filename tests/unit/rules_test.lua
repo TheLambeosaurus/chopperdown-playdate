@@ -27,12 +27,12 @@ T.eq(perk:secondsLeft(), 1, "rounds remaining time up")
 T.clockMS = 1000 + 15000
 T.eq(perk:isActive(), false, "expires at 15s")
 
--- activePerk picks the one with the most time left
+-- activePerk picks the one with the least time left
 T.clockMS = 50000
 PERKS.TIME_SLOW:activate()
 T.clockMS = 55000
 PERKS.INFINITE_AMMO:activate()
-T.eq(activePerk(), PERKS.INFINITE_AMMO, "activePerk is the newest")
+T.eq(activePerk(), PERKS.TIME_SLOW, "activePerk expires first")
 resetPerks()
 T.eq(activePerk(), nil, "resetPerks clears everything")
 for name in pairs(PERK_NAMES) do

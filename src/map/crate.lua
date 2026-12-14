@@ -42,7 +42,7 @@ function Crate_pool()
     local daily = Crate.daily
     local pool = {}
     for _, kind in ipairs(CRATE_TYPES) do
-        if daily or Progress.isUnlocked(kind.item, stats) then pool[#pool + 1] = kind end
+        if daily or kind.item ~= GUN_NAMES.ABOMB or Progress.isUnlocked(kind.item, stats) then pool[#pool + 1] = kind end
     end
     -- the air-raid siren (a crank experiment; never in the daily, so the
     -- daily's crates stay the same for everyone)
@@ -72,6 +72,21 @@ class("Crate").extends(gfx.sprite)
 Crate.pool = Crate_pool
 Crate.daily = false
 
+-- Freeze the ordered draw pool at the start. Only IDs go in the save.
+function Crate.beginRun(saved)
+    local pool, ids = {}, {}
+    if saved then
+        local byId = {SIREN = Siren_crateKind()}
+        for _, kind in ipairs(CRATE_TYPES) do byId[kind.item] = kind end
+        for i, id in ipairs(saved) do pool[i] = assert(byId[id]) end
+    else
+        pool = Crate.pool()
+    end
+    for i, kind in ipairs(pool) do ids[i] = kind.item end
+    Crate.runPool = pool
+    return ids
+end
+
 -- centerX: where to drop it (kept inside the map). itemName: what it holds;
 -- nil picks one from the seeded crate sequence. A map weapon (GUN_TYPE
 -- `mapWeapon`, never in the random pool) comes in a gold crate: it lasts
@@ -79,6 +94,8 @@ Crate.daily = false
 function Crate:init(centerX, itemName)
     Crate.super.init(self)
 
+    self.collected, self.gone, self.drop = false, false, nil
+    self.toss = nil
     self.tag = "crate"
     if itemName then
         for _, kind in ipairs(CRATE_TYPES) do
@@ -89,8 +106,9 @@ function Crate:init(centerX, itemName)
         if gun and gun.mapWeapon then self.kind = {item = itemName, gold = true} end
         assert(self.kind, "no crate for " .. itemName)
     else
-        self.kind = Rngs.crates:pick(Crate.pool())
+        self.kind = Rngs.crates:pick(Crate.runPool or Crate.pool())
     end
+    self.note,self.towUntil=nil,nil
     self.itemName = self.kind.item
     self.landed = false
     self.tough = self.kind.gold == true
@@ -123,11 +141,31 @@ function Crate:update()
 
     -- Settings "crateSteer": with the crank out, turning it steers the chute
     local x = self.x
-    if Settings.on("crateSteer") and not Crank.docked and Crank.change ~= 0 then
+    local g = Debug.game
+    if g and (self.drop or self.towUntil) then x=x+Duets.chute(self,g) end
+    if g and g.nudgeUntil and g.nudgeUntil >= RunClock.frame then
+        self.nudge, g.nudgeUntil = 24, nil
+    end
+    if self.nudge and self.nudge>0 then
+        self.nudge -= 1
+        x = x + clamp(Player.current.x-x-self.width/2,-1.5,1.5)
+    end
+    if self.toss then
+        x = x + self.toss*math.cos(math.pi*(self.fallTimer.value-START_Y)/210)
+    end
+    if Crank.focus == "chutes" and Crank.change ~= 0 then
         local dx = clamp(Crank.change * Settings.get("crateSteerStrength"), -4, 4)
         x = clamp(x + dx, TILE_SIZE, WORLD_MAX_X - self.width)
     end
-    local _, _, collisions, count = self:moveWithCollisions(x, self.fallTimer.value)
+    x = clamp(x, TILE_SIZE, WORLD_MAX_X-self.width)
+    -- Only walls affect parachute motion. While entirely above every
+    -- wall, move normally and leave the collider available for catches.
+    local y = self.fallTimer.value
+    if y + self.height < Map.current.highestFloor then
+        self:moveTo(x, y)
+        return
+    end
+    local _, _, collisions, count = self:moveWithCollisions(x, y)
     for i = 1, count do
         if collisions[i].other.tag == "wall" then
             self:land()
@@ -138,6 +176,7 @@ end
 
 -- swap the parachute for the plain crate, sitting where the box was
 function Crate:land()
+    if self.note then self.note:remove() end
     self.fallTimer:remove()
     self.fallTimer = nil
 
@@ -148,6 +187,28 @@ function Crate:land()
     self:moveTo(boxX, boxY)
     self:setCollideRect(0, 0, self.width, self.height)
     self.landed = true
+    if self.tough then
+        local w,h = self.width+6,self.height+6
+        local img = gfx.image.new(w,h,gfx.kColorClear)
+        gfx.pushContext(img)
+        for line=3,1,-2 do
+            gfx.setLineWidth(line)
+            gfx.setColor(line==3 and gfx.kColorWhite or gfx.kColorBlack)
+            for _,dx in ipairs({-1,1}) do
+                for _,dy in ipairs({-1,1}) do
+                    local x,y = dx==1 and 1 or w-2, dy==1 and 1 or h-2
+                    gfx.drawLine(x,y,x+dx*5,y)
+                    gfx.drawLine(x,y,x,y+dy*5)
+                end
+            end
+        end
+        gfx.popContext()
+        self.corners = gfx.sprite.new(img)
+        self.corners:setZIndex(Z.CRATE+1)
+        self.corners:moveTo(self.x,self.y)
+        self.corners:setUpdatesEnabled(false)
+        self.corners:add()
+    end
     self.lifeLeft = self.tough and GOLD_LIFETIME_FRAMES or LIFETIME_FRAMES
 end
 
@@ -158,6 +219,9 @@ function Crate:shatter()
 end
 
 function Crate:pickUp()
+    if self.note then self.note:remove() end
+    self.gone = true
+    if self.corners then self.corners:remove() end
     if self.fallTimer then
         self.fallTimer:remove()
     end

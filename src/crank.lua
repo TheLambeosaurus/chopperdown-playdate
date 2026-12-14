@@ -29,3 +29,46 @@ end
 function Crank.aimAngle()
     return (Crank.position - 90) % 360
 end
+
+-- Interact with one object per turn. Use the same focus for prompts even
+-- when docked. Only nearby interactable objects need checking.
+function Crank.reset()
+    Crank.objects, Crank.focus = {}, nil
+end
+
+function Crank.watch(object)
+    table.insert(Crank.objects, object)
+end
+
+function Crank.forget(object)
+    for i, obj in ipairs(Crank.objects) do
+        if obj == object then table.remove(Crank.objects, i) break end
+    end
+    if Crank.focus == object then Crank.focus = nil end
+end
+
+function Crank.choose(player)
+    if player.vehicle then Crank.focus = player.vehicle return end
+    local nearest, distance
+    for _, obj in ipairs(Crank.objects) do
+        local dx, dy = math.abs(player.x - obj.x), math.abs(player.y - obj.y)
+        if (not distance or dx + dy < distance) and
+            ((obj.isWreck and dx < 40 and dy < 30)
+             or (obj.tag == "siren" and not obj.falling and dx < 45 and dy < 40)
+             or (obj.tag == "ridejeep" and obj.state == "parked" and obj:touchingPlayer())) then
+            nearest, distance = obj, dx + dy
+        end
+    end
+    if nearest then
+        Crank.focus = nearest
+    elseif playdate.buttonIsPressed(playdate.kButtonDown) then
+        if player.onGround and Crank.change < 0 and Settings.on("dig") then
+            Crank.focus = "dig"
+        else
+            Crank.focus = Settings.on("crateSteer") and "chutes" or nil
+        end
+    else
+        Crank.focus = "spin"
+    end
+end
+Crank.reset()

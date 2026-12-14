@@ -34,6 +34,7 @@ function RideJeep:init(x, y, facingLeft, modelName)
     self.model = Jeep.MODELS[modelName or "jeep"]
     local m = self.model
     self.tag = "ridejeep"
+    Crank.watch(self)
     self.clearsOnLevelChange = true
     self.facingLeft = facingLeft
     self.speed, self.vy = 0, 0
@@ -71,12 +72,8 @@ function RideJeep:update()
     if self.lifeLeft <= 0 then self:destroy() return end
     if self.lifeLeft < 60 then self:setVisible(self.lifeLeft % 6 >= 3) end
 
-    local player = self:touchingPlayer()
+    local player = Crank.focus == self and self:touchingPlayer()
     if player and not player.vehicle and not Crank.docked then
-        if not self.hinted then
-            self.hinted = true
-            Popup(self.x, self.y - self.model.h - 10, {"CRANK TO DRIVE"})
-        end
         self.boarding += abs(Crank.change)
         if self.boarding >= BOARD_DEGREES then self:board(player) end
     else
@@ -148,6 +145,20 @@ function RideJeep:carry(player)
             self.speed = 0
         end
     end
+    local travel = self.x - x0
+    if abs(travel) > 1 then
+        if self.lastMove and travel * self.lastMove < 0 and RunClock.frame - self.lastMoveTick < 12 then
+            for _, h in ipairs(Debug.game.helicopters) do
+                if abs(h:centerX() - self.x) < 75 and h.y < self.y
+                    and (h.phase == "aim" or h.phase == "strafe" or h.phase == "bomb") then
+                    Effects.smoke(self.x - heading * 14, self.y - 2, 4, 5)
+                    Mastery.earn("jeep")
+                    break
+                end
+            end
+        end
+        self.lastMove, self.lastMoveTick = travel, RunClock.frame
+    end
     local m = self.model
     local minX, maxX = m.w / 2, WORLD_MAX_X - m.w / 2
     if self.x < minX or self.x > maxX then self:moveTo(clamp(self.x, minX, maxX), self.y) end
@@ -160,7 +171,11 @@ function RideJeep:carry(player)
     -- wheels turn with the speed; exhaust when you gun it
     self.wheel += abs(self.speed) / 4
     local flip = self.facingLeft and gfx.kImageFlippedX or gfx.kImageUnflipped
-    self:setImage(m.empty[math.floor(self.wheel) % 2 + 1], flip)
+    local pose = math.floor(self.wheel) % 2 + 1
+    if pose ~= self.shownWheel or flip ~= self.shownFlip then
+        self.shownWheel, self.shownFlip = pose, flip
+        self:setImage(m.empty[pose], flip)
+    end
     if abs(target) > 2 and self.frame % 4 == 0 then
         Jeep.puff(self --[[@as any]], self.x - heading * m.w / 2, self.y - 6, 1, 4)
     end
@@ -210,6 +225,7 @@ function RideJeep:eject()
 end
 
 function RideJeep:destroy()
+    Crank.forget(self)
     self.state = "gone"
     self.fuelMeter:remove()
     self:remove()

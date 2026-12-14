@@ -4,12 +4,13 @@ import 'settings'
 -- Attack patterns. Each is {start(heli), update(heli)}: start runs once
 -- when the helicopter spawns, update every frame (except while crashing or
 -- stunned). They drive the helicopter through flyTo/enter/exit and its gun.
--- Tactical randomness (sides, timing) uses math.random; only *which*
+-- Tactical randomness has its own stream, independent of which
 -- helicopter comes next is seeded (see director.lua).
 
 local gfx <const> = playdate.graphics
 local easing <const> = playdate.easingFunctions
-local abs <const>, rand <const> = math.abs, math.random
+local abs <const> = math.abs
+local function rand(a, b) return Rngs.tactics:random(a, b) end
 
 local FOLLOW_MAX_DISTANCE_X <const> = 150  -- hover re-centers over the player beyond this
 local CRATE_SNIPE_RANGE <const> = 260      -- hover shoots at landed crates this close
@@ -168,16 +169,16 @@ local function strafePass(heli, fromRight)
     heli.phase = "strafe"
     heli.facingLeft = fromRight
     heli:showPose("fly")
-    local reach = 480
+    local reach = heli.openingPass and 255 or 480
     local startX = fromRight and heli.playerX + reach or heli.playerX - reach - heli.width
     local endX = fromRight and heli.playerX - reach - heli.width or heli.playerX + reach
     -- shoot forward and down: 130 = down-left, 50 = down-right
     heli.gun:setFixedAngle(fromRight and 180 - STRAFE_DIVE_ANGLE or STRAFE_DIVE_ANGLE)
-    heli.gun:startShooting(STRAFE_FIRE_EVERY)
+    heli.gun:startShooting(heli.openingPass and 9 or STRAFE_FIRE_EVERY)
     heli:flyTo(startX, STRAFE_Y, endX, STRAFE_Y, easing.linear, heli:passFrames(STRAFE_FRAMES), function()
         heli.phase = "regroup"
         heli.gun:stopShooting()
-        heli.waitLeft = STRAFE_GAP_FRAMES
+        heli.waitLeft = heli.openingPass and 10 or STRAFE_GAP_FRAMES
     end)
 end
 
@@ -188,7 +189,7 @@ end
 
 Patterns.strafe = {
     start = function(heli)
-        if hoverStyle() then strafeSpell(heli, rightSide()) else strafePass(heli, rightSide()) end
+        if hoverStyle() and not heli.openingPass then strafeSpell(heli, rightSide()) else strafePass(heli, rightSide()) end
     end,
     update = function(heli)
         if updateSpell(heli) then return end
@@ -279,7 +280,7 @@ local AIM_FRAMES <const> = 45
 local AIM_BLINK_FRAMES <const> = 15        -- the line blinks just before the shot
 local COOLDOWN_FRAMES <const> = 40
 local SHOTS_PER_SPOT <const> = 3
-local SNIPER_AMMO <const> = {damage = 20, speed = 4.5, width = 5, height = 5, isPlayerShooting = false}
+local SNIPER_AMMO <const> = {source = "Sniper", damage = 20, speed = 4.5, width = 5, height = 5, isPlayerShooting = false}
 
 -- a spot about SNIPER_DISTANCE to one side of the player, inside the level
 local function vantageX(heli)
@@ -313,7 +314,7 @@ local function showGlint(heli, on)
     if heli.design ~= "recon" then return end
     if not heli.glint then
         heli.glint = gfx.sprite.new(GLINT_IMAGE)
-        heli.glint:setZIndex(Z.HELICOPTER + 3)
+        heli.glint:setZIndex(Z.WEATHER + 3)
         heli.glint:add()
     end
     local s = heli.scale
@@ -342,7 +343,7 @@ end
 Patterns.sniper = {
     start = function(heli)
         heli.shots = 0
-        heli.aimLine = AimLine(Z.PROJECTILE)
+        heli.aimLine = AimLine(Z.WEATHER + 2)
         heli.aimLine:hide()
         local x = vantageX(heli)
         heli:enter(x > heli.playerX, function() startAiming(heli) end, x, SNIPER_Y)

@@ -55,7 +55,7 @@ T.eq(melody[#melody].step + melody[#melody].length, Agincourt.LENGTH, "right up 
 local tenor = Agincourt.tenor()
 T.eq(tenor[#tenor - 1].note, 48, "tenor: C")
 
--- the band: the same eleven players as Hava Nagila
+-- the band: the same eleven players
 local parts = Agincourt.build()
 T.eq(#parts, 11, "a part for each")
 for i, part in ipairs(parts) do

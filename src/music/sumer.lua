@@ -1,5 +1,5 @@
 -- Sumer is icumen in (the Reading rota, 13th century), arranged for the
--- creatures' band: the same eleven players as Hava Nagila (Song.PARTS), so
+-- creatures' band: the same eleven players (Song.PARTS), so
 -- the band can switch songs. It's a round over a ground bass: the pes
 -- ("Sing cuccu nu, sing cuccu") comes first, then drone, drum and chords,
 -- and the last three play the round itself, each two bars behind the one

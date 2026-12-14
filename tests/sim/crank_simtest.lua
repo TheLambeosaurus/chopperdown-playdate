@@ -261,6 +261,7 @@ SimTest.add("crank crates: turning the crank steers a falling crate", function()
     local game = setup()
     local p = game.player.position
     local crate = Crate(p.x + 60, "UZI")
+    SimTest.hold(H.DOWN)
     local x0 = crate.x
     H.crank(0, 30)
     SimTest.waitFrames(20)

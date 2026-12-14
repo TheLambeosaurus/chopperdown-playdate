@@ -94,9 +94,151 @@ end
 -- Spawned at the gun's muzzle.
 class("Bullet").extends(gfx.sprite)
 
-function Bullet:init(x, y, angle, ammo, onRemoved)
-    Bullet.super.init(self)
+local function nearestFirst(hits, x0, y0)
+    if #hits > 1 then
+        -- nearest first, the way it flew (a wall in front of a helicopter stops it)
+        local function dist(s)
+            local bx, by, bw, bh = s:getBounds()
+            local ddx, ddy = bx + bw / 2 - x0, by + bh / 2 - y0
+            return ddx * ddx + ddy * ddy
+        end
+        table.sort(hits, function(a, b) return dist(a) < dist(b) end)
+    end
+end
 
+-- Vehicle fire has no individual combo state. A single layer owns its
+-- reusable records so each round needs neither a sprite nor a collider.
+class("VehicleRounds").extends(gfx.sprite)
+local stream
+-- Plain pdc builds use the Lua path. The extension only stores pointers
+-- to images pinned by the two module-local image caches above.
+local reset, append = rawget(_G, "streamReset"), rawget(_G, "streamAppend")
+local advance, draw = rawget(_G, "streamAdvance"), rawget(_G, "streamDraw")
+local native = reset and append and advance and draw
+local record = {batched = true}
+local abs <const>, min <const>, floor <const> = math.abs, math.min, math.floor
+function VehicleRounds:init()
+    VehicleRounds.super.init(self)
+    self.live, self.free = {}, {}
+    self:setCenter(0,0)
+    self:setIgnoresDrawOffset(true)
+    self:setSize(DISPLAY_WIDTH, DISPLAY_HEIGHT)
+    self:setZIndex(Z.PROJECTILE)
+    self:add()
+end
+
+function Bullet.resetStream()
+    if native then reset() end
+    stream = nil -- Game:newGame has already removed the layer
+end
+
+function Bullet.vehicle(x, y, angle, ammo)
+    if not stream then stream = VehicleRounds() end
+    if native then
+        Bullet.init(record, x, y, angle, ammo)
+        if not append(x,y,record.dx,record.dy,record.core,record.hx,record.hy,record.born,record.image) then
+            Bullet(x, y, angle, ammo)
+        end
+        return
+    end
+    local live, free = stream.live, stream.free
+    local b = free[#free]
+    if b then free[#free] = nil else b = {batched = true} end
+    Bullet.init(b, x, y, angle, ammo)
+    live[#live + 1] = b
+end
+
+local function initRound(b, x, y, angle, ammo)
+    local a = rad(angle)
+    b.ammo, b.damageScale = ammo, 1
+    b.dx, b.dy = ammo.speed * cos(a), ammo.speed * sin(a)
+    b.x, b.y, b.lastX, b.lastY = x, y, x, y
+    b.born, b.age = RunClock.frame, 0
+    local style = Settings.get("bullets")
+    local rim, grow = style == "classic" and 0 or 1, style == "big" and 1 or 0
+    b.core = 3 + grow
+    if ammo.tracer and Settings.get("weaponLook") == "new" then
+        local t = tracerImage(ammo.tracer, angle, rim, grow)
+        b.image, b.hx, b.hy = t.image, t.hx, t.hy
+    else
+        local w = b.core + 2 * rim
+        b.image, b.hx, b.hy = bulletImage(w, w, rim, false, gfx.kColorBlack), w/2, w/2
+    end
+end
+
+local function contact(b, x, y)
+    local x0, y0, size = b.lastX, b.lastY, b.core
+    b.lastX, b.lastY = x, y
+    local hits = querySprites(min(x0,x)-size/2, min(y0,y)-size/2, abs(x-x0)+size, abs(y-y0)+size)
+    if #hits > 1 then nearestFirst(hits,x0,y0) end
+    for i=1,#hits do
+        local s = hits[i] --[[@as any]]
+        local tag = s.tag
+        if tag == "wall" or tag == "boss" or (Damage.TARGETS[tag] and s:hit(b)) then
+            Effects.impact(x,y)
+            return true
+        end
+    end
+    return false
+end
+
+function VehicleRounds:update()
+    local live, free, n = self.live, self.free, 0
+    local left = -gfx.getDrawOffset() - OFFSCREEN_MARGIN
+    local right = left + DISPLAY_WIDTH + OFFSCREEN_MARGIN * 2
+    local frame = RunClock.frame
+    if native then
+        local x0, y0, x, y, size = advance(frame, math.max(0,left), min(WORLD_MAX_X,right), DISPLAY_HEIGHT)
+        while x0 do
+            record.lastX, record.lastY, record.x, record.y, record.core = x0, y0, x, y, size
+            x0, y0, x, y, size = advance(contact(record, x, y))
+        end
+        n = y0
+    else
+        for i=1,#live do
+            local b = live[i]
+            local gone = false
+            if frame ~= b.born then
+                local x, y, age = b.x + b.dx, b.y + b.dy, b.age + 1
+                b.x, b.y, b.age = x, y, age
+                gone = age % 2 == 0 and contact(b,x,y) or age % 4 < 2 and
+                    (x < 0 or x > WORLD_MAX_X or y < 0 or y > DISPLAY_HEIGHT or x < left or x > right)
+            end
+            if gone then
+                free[#free+1] = b
+            else
+                n += 1
+                live[n] = b
+            end
+        end
+        for i=#live,n+1,-1 do live[i] = nil end
+    end
+    if n == 0 then
+        self:remove()
+        stream = nil
+    else
+        self:markDirty()
+    end
+end
+
+function VehicleRounds:draw()
+    local g = assert(Debug.game)
+    local ox, oy = g.offsetX or 0, g.offsetY or 0
+    if native then draw(ox, oy) return end
+    local live = self.live
+    for i=1,#live do
+        local b = live[i]
+        b.image:draw(floor(b.x + ox - b.hx + 0.5), floor(b.y + oy - b.hy + 0.5))
+    end
+end
+
+function Bullet:init(x, y, angle, ammo, onRemoved)
+    if (self --[[@as any]]).batched then return initRound(self, x, y, angle, ammo) end
+    Bullet.super.init(self)
+    self.pair, self.side, self.volley = nil, nil, nil
+    if ammo.chill then self.firedAt = RunClock.frame end
+
+    self.starter, self.burstGun, self.centerPellet = false, nil, nil
     self.tag = "bullet"
     self.ammo = ammo
     self.onRemoved = onRemoved
@@ -138,13 +280,17 @@ function Bullet:init(x, y, angle, ammo, onRemoved)
         local hw, hh = math.min(w, ammo.width or 3), math.min(h, ammo.height or 3)
         self:setCollideRect(self.rim + (w - hw) // 2, self.rim + (h - hh) // 2, hw + grow, hh + grow)
     end
-    self:setZIndex(Z.PROJECTILE)
+    self:setZIndex(ammo.isPlayerShooting and Z.PROJECTILE or Z.WEATHER + 2)
+    -- Bullets do their own swept queries. Keeping them in the collision
+    -- index makes every round query and sort the neighbouring rounds.
+    self:setCollisionsEnabled(false)
     self:moveTo(x, y)
     self:add()
     -- its hitbox relative to its position (for the query in update)
     local r = self:getCollideRect()
     local bx, by = self:getBounds()
     self.hitRect = {dx = bx + r.x - x, dy = by + r.y - y, w = r.width, h = r.height}
+    self.age, self.lastCheckX, self.lastCheckY = 0, x, y
 end
 
 function Bullet:isPlayerShooting()
@@ -153,7 +299,9 @@ end
 
 -- removes the bullet; with `hit`, leaves an impact puff where it stopped
 function Bullet:destroy(hit)
-    if hit then
+    if self.burstGun and not self.connected then self.burstGun.burst = 0 end
+    if self.pair and not self.connected then self.pair.lastSide = nil end
+    if hit and not self.volley then
         Effects.impact(self.x, self.y)
     end
     if self.onRemoved then
@@ -171,31 +319,21 @@ function Bullet:update()
     -- frame (one quick query; moveWithCollisions sweeps and resolves each
     -- contact, about 0.5 ms a bullet on the Playdate)
     local x1, y1 = self.x + self.dx * scale, self.y + self.dy * scale
+    if self.centerPellet then Duets.center(self.x,self.y,x1,y1) end
     self:moveTo(x1, y1)
     -- every other frame, across both frames' flight (half the lookups:
     -- each bullet's update was half a millisecond on the Playdate)
-    self.age = (self.age or 0) + 1
-    if self.age % 2 == 1 and not self.lastCheckX then
-        self.lastCheckX, self.lastCheckY = x1 - self.dx * scale, y1 - self.dy * scale
-    end
+    self.age += 1
     if self.age % 2 == 1 then
         if self.age % 4 == 1 then self:checkGone() end
         return
     end
-    local x0, y0 = self.lastCheckX or (x1 - self.dx * scale), self.lastCheckY or (y1 - self.dy * scale)
+    local x0, y0 = self.lastCheckX, self.lastCheckY
     self.lastCheckX, self.lastCheckY = x1, y1
     local cr = self.hitRect
     local left, top = math.min(x0, x1) + cr.dx, math.min(y0, y1) + cr.dy
     local hits = querySprites(left, top, math.abs(x1 - x0) + cr.w, math.abs(y1 - y0) + cr.h)
-    if #hits > 2 then
-        -- nearest first, the way it flew (a wall in front of a helicopter stops it)
-        local function dist(s)
-            local bx, by, bw, bh = s:getBounds()
-            local ddx, ddy = bx + bw / 2 - x0, by + bh / 2 - y0
-            return ddx * ddx + ddy * ddy
-        end
-        table.sort(hits, function(a, b) return dist(a) < dist(b) end)
-    end
+    if #hits > 1 then nearestFirst(hits, x0, y0) end
 
     for i = 1, #hits do
         local other = hits[i] --[[@as any]]
@@ -213,6 +351,45 @@ function Bullet:update()
                     or math.max(falloff.least, 1 - (a - falloff.from) / (falloff.to - falloff.from) * (1 - falloff.least))
             end
             if other:hit(self) then
+                if self.burstGun and tag ~= "prop" and not other.shielded then
+                    self.connected = true
+                    if self.burstGun == Debug.game.gun then self.burstGun:connect() end
+                end
+                if self.pair and tag ~= "prop" and not other.shielded then
+                    self.connected = true
+                    local gun = self.pair
+                    if gun.lastSide == -self.side and RunClock.frame - gun.lastHit <= 15 then
+                        gun.pairUntil = RunClock.frame + 9
+                        Mastery.earn("UZI",nil,other)
+                        local g = assert(Debug.game)
+                        g.replyTarget, g.replyUntil = other, RunClock.frame + 60
+                        if not g:pinnedIndex() and g.inventory:getCurrentGun().name == "UZI"
+                            and not (g.priorCards and g.priorCards.backbeat) and not (g.run.cards and g.run.cards.backbeat) then
+                            g.previousGun, g.quickLeft = "MACHINE_GUN", 0
+                        end
+                    end
+                    gun.lastSide, gun.lastHit = self.side, RunClock.frame
+                elseif self.starter and Debug.game.replyTarget == other and RunClock.frame <= Debug.game.replyUntil then
+                    Debug.game.replyTarget = nil
+                    Mastery.earn("backbeat",nil,other)
+                elseif self.volley and not other.shielded then
+                    local v = self.volley
+                    local n = (v.hits[other] or 0) + 1
+                    v.hits[other] = n
+                    if n == 1 then Effects.impact(self.x, self.y) end
+                    if n == v.majority and tag ~= "prop" then
+                        v.star = BeatMark(self.x, self.y, "star", 15)
+                        v.star.size = 10
+                        Mastery.earn("SHOTGUN",nil,other)
+                        local g = assert(Debug.game)
+                        if g.replyTarget==other and RunClock.frame<=g.replyUntil then
+                            g.replyTarget, g.nudgeUntil = nil, RunClock.frame+300
+                            Mastery.earn("rimshot",nil,other)
+                        end
+                    elseif n > v.majority and v.star then
+                        v.star.size = math.min(15, 10 + n - v.majority)
+                    end
+                end
                 self:destroy(true)
                 return
             end

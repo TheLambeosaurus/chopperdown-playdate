@@ -1,8 +1,8 @@
 #!/bin/bash
 # Builds the game as released: ChopperDown.pdx exactly as src/ and
 # src/pdxinfo describe it (bundle ID, version and build number), zipped as
-# ChopperDown-vX.Y.Z.pdx.zip. The game is all Lua, so the .pdx plays on a
-# Playdate and in the Simulator.
+# ChopperDown-vX.Y.Z.pdx.zip. Build the Playdate extension in a
+# temporary source tree. Direct pdc builds keep the Lua fallback.
 #
 #   tools/build_release.sh [output-dir]
 #
@@ -30,17 +30,22 @@ if [ ! -x "$SDK/bin/pdc" ]; then
 fi
 
 LOG=$(mktemp "${TMPDIR:-/tmp}/chopperdown-release.XXXXXX")
-trap 'rm -f "$LOG"' EXIT
+stage=$(mktemp -d "${TMPDIR:-/tmp}/chopperdown-stage.XXXXXX")
+trap 'rm -f "$LOG"; rm -rf "$stage"' EXIT
+cp -R src "$stage/src"
+PLAYDATE_SDK_PATH="$SDK" tools/build_native.sh "$stage/src"
+tools/bake_music.sh "$stage/src"
 
 mkdir -p "$OUT"
 rm -rf "$OUT/ChopperDown.pdx" "$OUT/ChopperDown-v$VERSION.pdx.zip"
 PDCFLAGS=()
 [ "$(uname -s)" = Linux ] && PDCFLAGS=(-sdkpath "$SDK")
-if ! "$SDK/bin/pdc" ${PDCFLAGS[@]+"${PDCFLAGS[@]}"} src "$OUT/ChopperDown.pdx" > "$LOG" 2>&1; then
+if ! "$SDK/bin/pdc" ${PDCFLAGS[@]+"${PDCFLAGS[@]}"} -s "$stage/src" "$OUT/ChopperDown.pdx" > "$LOG" 2>&1; then
     echo "PDC FAILED"
     cat "$LOG"
     exit 1
 fi
+test -s "$OUT/ChopperDown.pdx/pdex.bin"
 (cd "$OUT" && zip -qr "ChopperDown-v$VERSION.pdx.zip" ChopperDown.pdx)
 
 echo "built $OUT/ChopperDown-v$VERSION.pdx.zip (version $VERSION, build $(sed -n 's/^buildNumber=//p' src/pdxinfo))"

@@ -1,5 +1,5 @@
 -- The Agincourt Carol ("Deo gracias Anglia", England, about 1415),
--- arranged for the creatures' band: the same eleven players as Hava Nagila
+-- arranged for the creatures' band: the same eleven players
 -- (Song.PARTS), so the band can switch songs.
 --
 -- Notes after Aaron Pavao's public-domain edition (the soprano and the

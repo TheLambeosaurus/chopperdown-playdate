@@ -74,7 +74,7 @@ SimTest.add("weapons: running out of ammo drops back to the machine gun", functi
     SimTest.expect(H.countTagged("bullet") > 0, "the last shot was still fired")
 end)
 
-SimTest.add("weapons: up cycles through the guns you're carrying", function()
+SimTest.add("weapons: tapping up alternates the last two guns", function()
     local game = setup()
     game.inventory:addGun("UZI")
     game.inventory:addGun("RPG")
@@ -84,7 +84,7 @@ SimTest.add("weapons: up cycles through the guns you're carrying", function()
         SimTest.waitFrames(1)
         seen[#seen + 1] = game.gun.gun.name
     end
-    SimTest.expectEq(table.concat(seen, ","), "MACHINE_GUN,UZI,RPG,MACHINE_GUN", "gun order")
+    SimTest.expectEq(table.concat(seen, ","), "MACHINE_GUN,UZI,MACHINE_GUN,UZI", "tap alternates last pair")
 end)
 
 SimTest.add("weapons: reload bar fills between shots", function()

@@ -44,12 +44,12 @@ function LavaPit:update()
     end
     local p = Player.current
     if p and not p.vehicle and self:contains(p.position.x) and p.position.y >= self.surface - 4 and p.vy >= 0 then
-        p:hit({ammo = {damage = LAVA_DAMAGE}})
+        p:hit({ammo = {source = "Lava", damage = LAVA_DAMAGE}})
         p.vy = -LAVA_BOUNCE
         p.onGround = false
         self.cooldown = LAVA_COOLDOWN
         Effects.smoke(p.position.x, self.surface - 4, 4, 6)
-        Popup(p.position.x, p.position.y - 40, {"HOT HOT HOT!"})
+        Popup(p.position.x, p.position.y - 82, {"LAVA!"})
     end
 end
 
@@ -82,7 +82,7 @@ function HeatVent:init(x, groundY)
     self:setCenter(0.5, 1)
     self:moveTo(x, groundY + 2)
     self:setZIndex(Z.MAP + 1)
-    self.t = rand(0, VENT_REST)
+    self.t = Rngs.hazards:random(0, VENT_REST)
     self:add()
 end
 
@@ -91,16 +91,31 @@ function HeatVent:blowing()
 end
 
 function HeatVent:update()
+    local rider = Player.current
+    if rider and rider.liftX == self.x and (rider.steamUntil or -1) >= RunClock.frame then
+        if self.t % 4 == 0 then
+            for i=1,4 do Effects.smoke(self.x + i%2*8-4,self.y-i*22,3,4) end
+        end
+        if not rider.vehicle and abs(rider.x-self.x) < 30 and rider.y > self.y-135
+            and playdate.buttonIsPressed(playdate.kButtonA) then
+            rider.tookSteam = true
+            rider.vy, rider.onGround, rider.steamUntil = -420, false, nil
+            Music.cue(880)
+        end
+    end
     self.t += 1
     if self.t >= VENT_REST + VENT_BLOW then self.t = 0 end
     if not self:blowing() then
-        if self.t % 40 == 0 then Effects.smoke(self.x + rand(-3, 3), self.y - 4, 2, 2) end   -- a wisp
+        if self.t > VENT_REST - 20 and self.t % 4 == 0 then
+            Effects.impact(self.x + rand(-5, 5), self.y - 5 - (self.t - VENT_REST + 20))
+        elseif self.t % 40 == 0 then Effects.smoke(self.x + rand(-3, 3), self.y - 4, 2, 2) end   -- a wisp
         return
     end
     if self.t % 6 == 0 then Effects.smoke(self.x + rand(-6, 6), self.y - 6 - rand(0, 30), 4, 6) end   -- (fewer, bigger puffs)
     local p = Player.current
     if p and not p.vehicle and abs(p.position.x - self.x) < VENT_HALF_W
         and p.position.y <= self.y + 2 and p.position.y > self.y - VENT_REACH then
+        p.liftUntil, p.liftX = RunClock.frame + 6, self.x
         p.vy = math.max(p.vy - VENT_LIFT, -VENT_MAX_UP)
         p.onGround = false
     end

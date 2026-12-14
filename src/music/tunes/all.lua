@@ -1,5 +1,5 @@
 -- Every song in src/music/tunes/, in the order they come in Music.SONGS
--- (after the band's first four): the snowfield's, the jungle's, the reef's,
+-- (after the band's first three): the snowfield's, the jungle's, the reef's,
 -- Ember Crags', the Bayou's, Cloud Isles' and the moon's.
 
 import 'music/tunes/mountainking'

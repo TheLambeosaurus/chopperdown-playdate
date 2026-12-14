@@ -61,7 +61,8 @@ local floor <const>, rand <const> = math.floor, math.random
 
 class("RailBeam").extends(gfx.sprite)
 
-function RailBeam:init(x1, y1, x2, y2)
+function RailBeam:init(x1, y1, x2, y2, hits)
+    self.hits = hits or 0
     RailBeam.super.init(self)
     local left, top = floor(math.min(x1, x2)) - BEAM_PAD, floor(math.min(y1, y2)) - BEAM_PAD
     local w = math.ceil(math.abs(x2 - x1)) + BEAM_PAD * 2 + 1
@@ -115,6 +116,17 @@ function RailBeam:render()
     gfx.setLineWidth(1)
 
     -- the coil: a spiral round the beam, widening and breaking up as it fades
+    if self.hits > 1 then
+        local x, y = self:at(math.min(42, len/2), 0)
+        gfx.setColor(gfx.kColorBlack)
+        gfx.fillRoundRect(x-10,y-8,20,16,3)
+        gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
+        gfx.setFont(Hud.FONT)
+        gfx.drawTextAligned(tostring(self.hits), x, y-7, kTextAlignment.center)
+    else
+        return
+    end
+    if Save.get("reduceShake") or playdate.getReduceFlashing() then return end
     if f >= 2 then
         local amp = 3 + f * 0.6
         local gap = f <= 6 and 1 or (f - 5)   -- every dot, then every few
@@ -161,7 +173,8 @@ end
 -- Fires an instant rail shot from (x, y): it hits the first target along
 -- the line (a helicopter it can't damage any more is passed through),
 -- stopped by walls and armour. Returns what it hit, if anything.
-function RailShot(x, y, angle, ammo, damageScale)
+function RailShot(x, y, angle, ammo, damageScale, preview)
+    local count = 0
     local x2, y2 = x + RANGE * cos(rad(angle)), y + RANGE * sin(rad(angle))
     local hits = gfx.sprite.querySpriteInfoAlongLine(x, y, x2, y2) --[[@as SpriteLineHit[] ]]
     table.sort(hits, function(a, b) return a.ti1 < b.ti1 end)
@@ -170,20 +183,32 @@ function RailShot(x, y, angle, ammo, damageScale)
         local s = info.sprite
         local tag = s.tag
         if BLOCKERS[tag] then
+            if preview then break end
             endX, endY = info.entryPoint.x, info.entryPoint.y
             Effects.impact(endX, endY)
             break
+        elseif preview then
+            local obj = s --[[@as any]]
+            if TARGETS[tag] and not obj.dead and not obj.shielded and obj.phase ~= "crash" and (obj.health or 1) > 0 then
+                count += 1
+                hitSprite = hitSprite or s
+                if not ammo.pierce or count == 2 then break end
+            end
         elseif TARGETS[tag] and (s --[[@as Hittable]]):hit({ammo = ammo, damageScale = damageScale}) then
             endX, endY = info.entryPoint.x, info.entryPoint.y
             Effects.impact(endX, endY)
+            if not (s --[[@as any]]).shielded then count += 1 end
             hitSprite = hitSprite or s
             -- (the new balance: it goes on through everything in the line)
             if not ammo.pierce then break end
             endX, endY = x2, y2
         end
     end
+    if preview then return hitSprite, count end
+    MapWeapons.crossing(x,y,endX,endY,true)
+    if count >= 2 then Mastery.earn("RAIL",nil,hitSprite) end
     if Settings.get("weaponLook") == "new" then
-        RailBeam(x, y, endX, endY)
+        RailBeam(x, y, endX, endY, count)
     else
         RailFlash(x, y, endX, endY)
     end

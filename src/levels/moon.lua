@@ -200,6 +200,7 @@ local DECOR <const> = {DOME_L, DOME_R, ANTENNA, FLAG, CRYSTAL, ROCK, GOLF}
 
 Levels.moon = {
     name = "moon",
+    landingX = 630,
     title = "SEA OF TRANQUILITY",
     tileset = tileset,
     tiles = tiles,

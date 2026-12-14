@@ -82,10 +82,13 @@ local function drawFrame(self)
 	local state = self.states[self.currentState]
 	local image = self._image
 	local flip = state.flip ~ self.globalFlip
-	-- (setting the same image again still costs: skip it)
-	if image == self._shownImage and flip == self._shownFlip and not state.xScale and not state.yScale then return end
-	self._shownImage, self._shownFlip = image, flip
-	self:setImage(image, flip, state.xScale, state.yScale)
+	-- Default states inherit unit scales. Avoid reapplying rotation and
+	-- scaling on held frames, including consecutive identical poses.
+	local sx, sy = state.xScale, state.yScale
+	if image == self._shownImage and flip == self._shownFlip and sx == self._shownX and sy == self._shownY then return end
+	self._shownImage, self._shownFlip, self._shownX, self._shownY = image, flip, sx, sy
+	if sx == 1 and sy == 1 then self:setImage(image, flip)
+	else self:setImage(image, flip, sx, sy) end
 end
 
 ---Turns the sprite to `angle` degrees (only when it changes: with drawFrame
@@ -212,6 +215,9 @@ local function addState(self, params)
 	state["onLoopFinishedEvent"] = params.onLoopFinishedEvent -- Event that will be raised when animation changes to the final frame
 	state["onAnimationEndEvent"] = params.onAnimationEndEvent -- Event that will be raised after animation in this state ends
 
+	state.simpleLoop = state.loop == true and not state.reverse and not state.yoyo
+		and state.frameStep == 1 and state.framesCount > 1
+		and state.onFrameChangedEvent == emptyFunc and state.onLoopFinishedEvent == emptyFunc
 	return state
 end
 
@@ -472,6 +478,20 @@ function AnimatedSprite:updateAnimation()
 		self._ticks += 1
 		if ((self._ticks - self._previousTicks) >= self.states[self.currentState].tickStep) then
 			local state = self.states[self.currentState]
+			-- A repeating rotor or idle pose visits consecutive frames
+			-- without events. Retain the general path for state changes.
+			if state.simpleLoop and self._currentFrame ~= 0 and not self.forcedSwitchOnLoop then
+				local nextFrame = self._currentFrame + 1
+				local first = state.firstFrameIndex --[[@as integer]]
+				local last = first + state.framesCount - 1
+				if nextFrame == last then self._loopsFinished = self._loopsFinished + 1
+				elseif nextFrame > last then nextFrame = first end
+				self._currentFrame = nextFrame
+				self._image = self.imagetable[state.frames and state.frames[nextFrame] or nextFrame]
+				drawFrame(self)
+				self._previousTicks += state.tickStep
+				return
+			end
 			local loop = state.loop
 			local loopsFinished = self._loopsFinished
 			if (type(loop) == "number" and loop <= loopsFinished or

@@ -238,6 +238,7 @@ function DirtMound:init()
     DirtMound.super.init(self)
     self:setCenter(0.5, 0)
     self:setZIndex(Z.PLAYER + 1)
+    self:setUpdatesEnabled(false)
     self:add()
 end
 
@@ -284,12 +285,14 @@ function Player:init()
     Player.super.init(self)
     Player.current = self
 
+    self.selecting, self.bossWave = false, false
     self.tag = "player"
     self.position = Point.new(PLAYER_START_X, PLAYER_START_Y)
     ---@type fun(crate: Crate)? set by Game: what picking up a crate does
     self.onPickup = nil
-    ---@type fun()? set by Game: getting hurt resets the combo
+    ---@type fun(source: string)? set by Game: getting hurt resets the combo
     self.onHurt = nil
+    self.onBoard = nil
     self:setZIndex(Z.PLAYER)
     self:setCenter(0.5, 1)  -- position is the player's feet
     self:reset()
@@ -298,6 +301,10 @@ end
 function Player:reset()
     self.position.x, self.position.y = PLAYER_START_X, PLAYER_START_Y
     self.vx, self.vy = 0, 0
+    self.tether,self.arcs,self.tookSteam=nil,nil,false
+    self.springPad,self.spring=nil,0
+    self.airStep, self.dashUntil, self.dashLeft = false, -1, 0
+    self.liftX, self.steamUntil = nil, nil
     self.maxHealth = self.maxHealth or MAX_HEALTH
     self.health = self.maxHealth
     self.onGround = true
@@ -305,6 +312,7 @@ function Player:reset()
     self.facingLeft = false
     self.runFrame = 1
     self.coyote, self.jumpBuffer = 0, 0
+    self.bailUntil, self.liftUntil = nil, nil
     self.jumping, self.holdFrames = false, 0   -- in a jump that A can still extend
     self.foot = FOOTING.normal
     self.strokeWait, self.breath = 0, 0       -- underwater
@@ -316,6 +324,7 @@ function Player:reset()
     self:setCrouching(false)
     self:updateImage()
     self:moveTo(self.position.x, self.position.y)
+    self:setUpdatesEnabled(false)
     self:add()
 end
 
@@ -361,11 +370,14 @@ function Player:step()
     self:handleInput()
     self:applyPhysics()
     self:moveAndCollide()
+    if self.foot == FOOTING.ice and abs(self.vx) > 65 and RunClock.frame % 5 == 0 then
+        Effects.smoke(self.position.x - self.vx * 0.08, self.position.y - 1, 1, 2)
+    end
     self:updateImage()
 end
 
 function Player:handleInput()
-    local left, right = isPressed(kLeft), isPressed(kRight)
+    local left, right = not self.selecting and isPressed(kLeft), not self.selecting and isPressed(kRight)
     local foot = self.foot or FOOTING.normal
     local accel = RUN_VELOCITY * foot.accel
     self.steering = left or right
@@ -373,7 +385,8 @@ function Player:handleInput()
     -- army crawl (Settings "crawl"): down and left/right creeps along, dug
     -- in too (more slowly, the foxhole coming with you)
     local crawling = down and self.onGround and (left or right) and Settings.on("crawl") and not foot.swim
-    self:updateDig(justPressed(kA) or ((left or right) and not crawling))
+    local jump = justPressed(kA)
+    if self.dig > 0 or not Crank.docked then self:updateDig(jump or ((left or right) and not crawling)) end
 
     if down and self.onGround then
         self:setCrouching(true)
@@ -391,6 +404,22 @@ function Player:handleInput()
             -- tuck up in mid-air (Settings "airDuck"): you still steer
             self:setCrouching(down)
             if down then self.jumping = false end   -- (no more rising from a held A)
+        end
+        local reversing = (left and self.vx>0) or (right and self.vx<0)
+        if reversing and self.onGround and abs(self.vx)>=40 then
+            self.turnedAt = RunClock.frame
+            Encore.capture(Debug.game,"turn")
+        end
+        if reversing and self.tether then Duets.reverse(self,left) end
+        if self.dashUntil >= RunClock.frame and reversing then
+            Debug.game.turns = (Debug.game.turns or 0) + 1
+            self.dashUntil, self.dashLeft = -1, 6
+            self.vx = left and -260 or 260
+            BeatMark(self.x,self.y-10,"dash",10,0,-1)
+        end
+        if self.onGround and Level.current == Levels.snow and ((left and self.vx > 0) or (right and self.vx < 0)) then
+            self.skidUntil = RunClock.frame + 8
+            for i=1,3 do BeatMark(self.x + (left and i or -i)*5, self.y-2, "dash", 3, 0, -i*0.4) end
         end
         if left then
             self.facingLeft = true
@@ -424,12 +453,18 @@ function Player:handleInput()
     end
 
     -- jumping: buffered presses, coyote time, and a height you control
-    if justPressed(kA) then
+    if jump then
         self.jumpBuffer = JUMP_BUFFER_FRAMES
     elseif self.jumpBuffer > 0 then
         self.jumpBuffer -= 1
     end
-    if self.jumpBuffer > 0 and (self.onGround or self.coyote > 0) then
+    if self.airStep and jump and not self.onGround and self.coyote<=0 then
+        self.airStep,self.jumpBuffer,self.vy=false,0,-JUMP_VELOCITY
+        self.jumping,self.holdFrames=true,0
+        BeatMark(self.x,self.y,"ring",12)
+        Music.cue(660)
+    elseif self.jumpBuffer > 0 and (self.onGround or self.coyote > 0) then
+        if self.springPad then Duets.jump(self) end
         self.vy = abs(self.vx) > SPEED_OF_RUNNING and -SUPERJUMP_VELOCITY or -JUMP_VELOCITY
         self.jumpBuffer, self.coyote = 0, 0
         self.jumping, self.holdFrames = true, 0
@@ -469,7 +504,12 @@ function Player:updateJet()
     -- the gauge, over your head while it isn't full
     if self.jetFuel < maxFuel then
         self.jetMeter = self.jetMeter or Meter("JET")
-        self.jetMeter:show(self.position.x, self.position.y - 46, self.jetFuel / maxFuel, self.jetFuel < maxFuel * 0.25)
+        local x, y = self.position.x, self.position.y - 46
+        local left = -gfx.getDrawOffset()
+        if y < 30 then
+            x, y = x + (x - left < 200 and 52 or -52), self.position.y - 12
+        end
+        self.jetMeter:show(clamp(x, left + 34, left + 366), y, self.jetFuel / maxFuel, self.jetFuel < maxFuel * 0.25)
     elseif self.jetMeter then
         self.jetMeter:hide()
     end
@@ -504,13 +544,21 @@ function Player:applyPhysics()
         gravity *= APEX_GRAVITY
     end
     local maxFall = foot.maxFall
-    if self.crouching and not self.onGround and Settings.get("airDuck") == "fast fall" then
+    if self.crouching and not self.onGround and (foot == FOOTING.moon or Settings.get("airDuck") == "fast fall") then
         gravity *= FAST_FALL_GRAVITY   -- ducking drops you like a stone
         maxFall *= FAST_FALL_SPEED
     end
     self.vy += gravity
-    self.vx = clamp(self.vx, -foot.maxRun, foot.maxRun)
+    if self.dashLeft>0 then
+        self.dashLeft-=1
+        self.vx=clamp(self.vx,-260,260)
+    else self.vx = clamp(self.vx, -foot.maxRun, foot.maxRun) end
     self.vy = clamp(self.vy, -MAX_JUMP_VELOCITY, maxFall)
+    if self.spring and self.spring>0 then
+        if self.spring==7 then self.vy=-510 end
+        self.spring-=1
+        if self.vy<0 then self.vy-=45 else self.spring=0 end
+    end
 
     -- advance the run animation faster when moving quickly
     local speed = abs(self.vx)
@@ -524,7 +572,13 @@ function Player:applyPhysics()
 
     local pos = self.position
     pos.x += self.vx * DT
+    -- Ease into a ceiling with room for the outline and boss bar.
+    local ceiling = STAND_HEIGHT + (self.bossWave and 24 or 6)
+    if self.vy < 0 and pos.y < ceiling + 30 then
+        self.vy = max(self.vy, -(pos.y - ceiling) * 8)
+    end
     pos.y += self.vy * DT
+    if pos.y < ceiling then pos.y, self.vy = ceiling, max(0, self.vy) end
 
     -- underwater: the surface is as high as you can swim
     local surface = foot.swim and Level.current.physics.surfaceY
@@ -562,9 +616,13 @@ function Player:moveAndCollide()
             if c.normal.x ~= 0 then         -- ran into a wall
                 self.vx = 0
             end
-        elseif other.tag == "crate" and self.onPickup then
-            self.onPickup(other --[[@as Crate]])
         end
+    end
+    -- Sprite order is arbitrary. All floor contacts must be resolved
+    -- before a falling crate decides whether the catch was airborne.
+    for i=1,count do
+        local other=collisions[i].other
+        if other.tag=="crate" and self.onPickup then self.onPickup(other --[[@as Crate]]) end
     end
     if self.onGround then
         self.coyote = COYOTE_FRAMES
@@ -625,9 +683,9 @@ function Player:updateDig(leaving)
         self:climbOut()
         return
     end
-    if not Settings.on("dig") or Crank.docked or not self.onGround or not isPressed(kDown) then return end
+    if Crank.docked or not self.onGround or not isPressed(kDown) or not Settings.on("dig") then return end
     if self.foot and self.foot.swim then return end   -- no digging underwater
-    if Crank.change < 0 and self.dig < 1 then
+    if Crank.focus == "dig" and Crank.change < 0 and self.dig < 1 then
         self.dig = min(1, self.dig - Crank.change / DIG_DEGREES)
         if not self.mound then self.mound = DirtMound() end
         if math.random() < 0.3 then
@@ -675,7 +733,8 @@ function Player:boarded(vehicle)
     local gun, armour = Settings.get("vehicleGun"), Settings.get("vehicleArmor")
     if gun > 1 then lines[#lines + 1] = ("GUN x%g"):format(gun) end
     if armour > 0 then lines[#lines + 1] = ("ARMOUR +%d%%"):format(math.floor(armour * 100 + 0.5)) end
-    if #lines > 0 then Popup(self.position.x, self.position.y - 50, lines) end
+    lines[#lines + 1] = "A to exit"
+    if self.onBoard then self.onBoard(table.concat(lines, "  /  ")) end
 end
 
 -- Called by enemy bullets and bombs (bullets always stop on the player).
@@ -687,7 +746,7 @@ function Player:hit(bullet)
     Blood(self.position.x, self.position.y)
     Sfx.playerHurt()
     self.health = max(0, self.health - bullet.ammo.damage * self:damageTaken())
-    if self.onHurt then self.onHurt() end
+    if self.onHurt then self.onHurt(bullet.ammo.source or "Enemy fire") end
 end
 
 function Player:heal(amount)

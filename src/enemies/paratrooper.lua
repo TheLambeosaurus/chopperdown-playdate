@@ -11,7 +11,7 @@ local SHOOT_EVERY <const> = 70         -- frames
 local CHEST_HEIGHT <const> = 26        -- shots fly this far above their feet: crouch under them
 local HEALTH <const> = 10
 local W <const>, H <const> = 11, 18
-local AMMO <const> = {damage = 6, speed = 3, isPlayerShooting = false}
+local AMMO <const> = {source = "Paratrooper", damage = 6, speed = 3, isPlayerShooting = false}
 
 -- 11x18 soldier frames, facing right (flipped for left)
 local function soldierImage(pose)

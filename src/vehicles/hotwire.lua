@@ -34,7 +34,7 @@ end
 -- drain. Returns true when the engine catches.
 function Hotwire.update(wreck)
     local player = Player.current
-    local near = player and not player.vehicle and not Crank.docked
+    local near = Crank.focus == wreck and player and not player.vehicle and not Crank.docked
         and abs(player.position.x - wreck.x) < REACH and abs(player.position.y - wreck.y) < 30
     if not near then
         wreck.hotwire = max(0, wreck.hotwire - FADE)
@@ -43,7 +43,6 @@ function Hotwire.update(wreck)
     end
     if not wreck.meter then
         wreck.meter = Meter("HOTWIRE")
-        Popup(wreck.x, wreck.y - 40, {"CRANK FAST TO HOTWIRE"})
     end
     local turned = abs(Crank.change)
     if turned >= FAST_DEGREES then
@@ -91,7 +90,7 @@ function PlayerHeli:init(x, groundY, player)
     self.player = player
     player:climbOut()
     player:boarded(self)
-    Popup(x, groundY - 60, {"IT'S ALIVE!"})
+
     Effects.shake(8, 2)
 end
 
@@ -122,6 +121,7 @@ function PlayerHeli:carry(player)
     else
         if justPressed(playdate.kButtonA) or self.fuel <= 0 then
             if self.fuel <= 0 then Popup(self.x + self.width / 2, self.y + self.height, {"OUT OF FUEL!"}) end
+            if self.fuel > 0 then player.bailUntil = RunClock.frame + 35 end
             self:bailOut(player)
             return
         end
@@ -136,7 +136,7 @@ function PlayerHeli:carry(player)
         self:moveTo(x, y)
     end
     self:updateAnimation()
-    self.fuelMeter:show(self.x + self.width / 2, self.y - 8, self.fuel / self.fuelFrames, self.fuel < 3 * 30)
+    self.fuelMeter:show(self.x + self.width / 2, math.max(26, self.y - 8), self.fuel / self.fuelFrames, self.fuel < 3 * 30)
 
     player.facingLeft = self.facingLeft
     player.position.x = self.x + self.width * DOOR_X

@@ -1,18 +1,10 @@
--- Hava Nagila (traditional), arranged for the creatures' band: eleven parts
--- that come in one at a time. The first few are only fragments, drones and
--- rhythm, so the tune stays hidden until the last players add the melody.
---
--- Melody after Frank Nordberg's free transcription (musicaviva.com), in
--- A minor / E freygish. Pure data, no Playdate calls: unit-tested on desktop.
-
+-- Shared timing, instrumentation and 4/4 arrangement for the cave bands.
 Song = {}
 
 local EIGHTH <const> = 12              -- steps per eighth note (triplets fit)
 local QUARTER <const> = 2 * EIGHTH
 local BAR <const> = 8 * EIGHTH         -- 4/4
 Song.EIGHTH, Song.BAR = EIGHTH, BAR
-Song.STEPS_PER_SECOND = 280 / 60 * EIGHTH   -- quarter = 140 bpm
-
 -- the band, in the order they arrive: each plays its own part
 Song.PARTS = {
     {creature = "bigfoot", instrument = "panflute"},
@@ -27,51 +19,6 @@ Song.PARTS = {
     {creature = "mermaid", instrument = "psaltery"},
     {creature = "phoenix", instrument = "recorder"},
 }
-
--- ------------------------------------------------------------ the tune
-
-local R <const> = false   -- a rest
-local D4, E4, F4, G4, Gs4, A4, B4, C5, D5, E5 = 62, 64, 65, 67, 68, 69, 71, 72, 74, 76
-local T <const>, DOT <const>, SIX <const> = 8, 18, 6   -- triplet eighth, dotted eighth, sixteenth
-
--- {note, steps} pairs, bar by bar
-local BARS <const> = {
-    hava1 = {E4, 24, E4, 24, R, 12, Gs4, 12, F4, 12, E4, 12},
-    hava2 = {Gs4, 24, Gs4, 24, R, 12, B4, 12, A4, 12, Gs4, 12},
-    hava3 = {A4, 24, A4, 24, R, 12, C5, 12, B4, 12, A4, 12},
-    end1 = {Gs4, 24, F4, T, E4, T, F4, T, Gs4, 48},
-    end2 = {Gs4, 24, F4, T, E4, T, F4, T, E4, 48},
-    neranena1 = {Gs4, 12, Gs4, 24, F4, 12, E4, 12, E4, 12, E4, 24},
-    neranena2 = {F4, 12, F4, 24, E4, 12, D4, 12, D4, 12, D4, 24},
-    neranena3 = {D4, 24, F4, DOT, E4, SIX, D4, 12, D4, 12, A4, 24},
-    uru1 = {A4, 48, A4, 48},
-    uru2 = {A4, 24, A4, 24, A4, 24, A4, 24},
-    achim1 = {A4, T, A4, T, A4, T, C5, DOT, B4, SIX, A4, 12, C5, 12, B4, 12, A4, 12},
-    achim2 = {G4, T, G4, T, G4, T, D5, DOT, C5, SIX, B4, 12, D5, 12, C5, 12, B4, 12},
-    achim3 = {B4, T, B4, T, B4, T, D5, DOT, C5, SIX, B4, 12, D5, 12, C5, 12, B4, 12},
-    achim4 = {B4, T, B4, T, B4, T, E5, 24, B4, T, B4, T, B4, T, E5, DOT, E4, SIX},
-    final = {E4, 12, E4, 12, C5, 12, B4, 12, A4, 48},
-}
-
--- chords as pitch classes, root first
-local E <const> = {4, 8, 11}
-local Am <const> = {9, 0, 4}
-local Dm <const> = {2, 5, 9}
-local G <const> = {7, 11, 2}
-local E7 <const> = {4, 8, 11, 2}
-
--- the whole song: each bar with its chord for the first and second half
-local FORM <const> = {
-    {"hava1", E, E}, {"hava2", E, E}, {"hava3", Am, Am}, {"end1", E, E},
-    {"hava1", E, E}, {"hava2", E, E}, {"hava3", Am, Am}, {"end2", E, E},
-    {"neranena1", E, E}, {"neranena2", Dm, Dm}, {"neranena3", Dm, Dm}, {"end1", E, E},
-    {"neranena1", E, E}, {"neranena2", Dm, Dm}, {"neranena3", Dm, Dm}, {"end2", E, E},
-    {"uru1", Am, Am}, {"uru2", Am, Am}, {"achim1", Am, Am}, {"achim1", Am, Am},
-    {"achim2", G, G}, {"achim3", G, G}, {"achim4", E, E}, {"final", E7, Am},
-}
-Song.BAR_NAMES, Song.BAR_NOTES = {}, BARS
-for i, entry in ipairs(FORM) do Song.BAR_NAMES[i] = entry[1] end
-Song.LENGTH = #FORM * BAR
 
 -- The melody as {step, note, length}, rests left out. form: a list of
 -- {barName, chordFirstHalf, chordSecondHalf}; bars: barName -> {note, steps, ...}
@@ -89,18 +36,10 @@ function Song.melodyOf(form, bars)
     return notes
 end
 
-function Song.melody()
-    return Song.melodyOf(FORM, BARS)
-end
-
 -- the chord sounding at a step of a form
 local function chordIn(form, step)
     local entry = form[step // BAR + 1]
     return (step % BAR) < BAR / 2 and entry[2] or entry[3]
-end
-
-function Song.chordAt(step)
-    return chordIn(FORM, step)
 end
 
 local function pitch(pc, octave) return 12 * (octave + 1) + pc end
@@ -259,8 +198,4 @@ function Song.arrange(melody, form, overrides)
         parts[i] = {instrument = part.instrument, notes = build(melody, form)}
     end
     return parts
-end
-
-function Song.build()
-    return Song.arrange(Song.melody(), FORM)
 end

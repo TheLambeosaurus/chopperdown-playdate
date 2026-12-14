@@ -1,7 +1,7 @@
 -- More songs for the creatures' band, written short: a tune as bars of
 -- note names and lengths, and a form saying which bar comes when and what
 -- chords go under it. Tunes.define turns that into a song the band can
--- play (the same eleven parts as Hava Nagila, Song.PARTS), in any meter.
+-- play (the same eleven parts, Song.PARTS), in any meter.
 -- Pure data, no Playdate calls: unit-tested on desktop.
 --
 --   Tunes.define{

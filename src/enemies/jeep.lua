@@ -201,7 +201,7 @@ local MODELS <const> = {
 local GUNNER_W <const>, GUNNER_H <const> = 14, 14
 local GUNNER_HEALTH <const> = 20
 local BURST_EVERY <const>, BURST_SHOTS <const>, BURST_GAP <const> = 90, 3, 6
-local GUNNER_AMMO <const> = {damage = 4, speed = 3.2, isPlayerShooting = false}
+local GUNNER_AMMO <const> = {source = "Gunner", damage = 4, speed = 3.2, isPlayerShooting = false}
 
 -- a helmeted soldier behind a mounted gun, facing right
 local function gunnerImage()
@@ -256,7 +256,10 @@ end
 function JeepGunner:follow(jeep, tx, ty, scale)
     local back = jeep.facingLeft and 1 or -1
     self:moveTo(jeep.x + back * jeep.model.gunnerBack, jeep.y - jeep.model.gunnerUp)
-    self:setImage(GUNNER_IMAGE, jeep.facingLeft and gfx.kImageFlippedX or gfx.kImageUnflipped)
+    if self.shownLeft ~= jeep.facingLeft then
+        self.shownLeft = jeep.facingLeft
+        self:setImage(GUNNER_IMAGE, jeep.facingLeft and gfx.kImageFlippedX or gfx.kImageUnflipped)
+    end
     if not self.alive or not tx then return end
     self.burstLeft -= scale
     if self.burstLeft <= 0 and self.shotsLeft == 0 then
@@ -322,7 +325,7 @@ function Jeep:init(x, y, playerX, modelName)
     self.shoutLeft = 30
     self.mode = "cruise"        -- "cruise", "rev" or "charge"
     self.modeLeft, self.chargeCooldown = 0, 60
-    self.grenadeLeft = rand(GRENADE_MIN, GRENADE_MAX)
+    self.grenadeLeft = Rngs.rides:random(GRENADE_MIN, GRENADE_MAX)
     self.onGround = false
     self.state = "drive"        -- "drive", "retreat", "dead"
     self:setImage(m.images[1], self.facingLeft and gfx.kImageFlippedX or gfx.kImageUnflipped)
@@ -371,6 +374,9 @@ end
 -- to drive down onto? ("ground", "drop" or nil for a void like the pit)
 function Jeep:groundAhead(dir)
     local x = self.x + dir * (self.model.w / 2 + 2)
+    -- The top tile suffices on level ground. Use the collision world
+    -- below overhangs and at gaps, drops and changes in elevation.
+    if Map.current and Map.current:groundY(x) == self.y then return "ground" end
     for _, s in ipairs(gfx.sprite.querySpritesAtPoint(x, self.y + 3)) do
         if s.tag == "wall" then return "ground" end
     end
@@ -447,7 +453,7 @@ function Jeep:fireTorpedo(tx, ty)
         self.grenadeLeft = 20   -- not lined up: look again shortly
         return
     end
-    self.grenadeLeft = rand(GRENADE_MIN, GRENADE_MAX)
+    self.grenadeLeft = Rngs.rides:random(GRENADE_MIN, GRENADE_MAX)
     Torpedo(self.x + dir * (self.model.w / 2 - 4), self.y - 12, dir)
 end
 
@@ -465,7 +471,7 @@ function Jeep:fireFlame(tx, ty)
         self.grenadeLeft = 15   -- not lined up: look again shortly
         return
     end
-    self.grenadeLeft = rand(GRENADE_MIN, GRENADE_MAX)
+    self.grenadeLeft = Rngs.rides:random(GRENADE_MIN, GRENADE_MAX)
     local nx, ny = self:nozzle()
     FlameBurst(nx, ny, dir, self)
 end
@@ -487,7 +493,7 @@ function Jeep:updateGrenades(scale)
         self.grenadeLeft = 20   -- out of reach: look again shortly
         return
     end
-    self.grenadeLeft = rand(GRENADE_MIN, GRENADE_MAX)
+    self.grenadeLeft = Rngs.rides:random(GRENADE_MIN, GRENADE_MAX)
     local hx, hy = self.x, self.y - self.model.h + 8       -- the general's hand
     local drop = ty - hy                                   -- how far below the hand they are
     local g = Bomb.GRAVITY
@@ -561,7 +567,7 @@ function Jeep:update()
                 local player = s --[[@as Player]]
                 local inFront = dir * (player.position.x - self.x) > 0
                 if inFront and player.position.y > self.y - math.min(m.bodyTop, BODY_TOP + 4) + 4 then
-                    player:hit({ammo = {damage = self.mode == "charge" and RAM_DAMAGE * 2 or RAM_DAMAGE}})
+                    player:hit({ammo = {source = "Run over", damage = self.mode == "charge" and RAM_DAMAGE * 2 or RAM_DAMAGE}})
                     self.ramCooldown = RAM_COOLDOWN
                 end
             end
@@ -576,7 +582,11 @@ function Jeep:update()
     -- wheels turn (faster when charging), the cigar smokes, the general yells
     local flip = self.facingLeft and gfx.kImageFlippedX or gfx.kImageUnflipped
     local wheelRate = self.mode == "charge" and 1 or 3
-    self:setImage(m.images[(self.frame // wheelRate) % 2 + 1], flip)
+    local wheel = m.images[(self.frame // wheelRate) % 2 + 1]
+    if wheel ~= self.wheel or flip ~= self.wheelFlip then
+        self.wheel, self.wheelFlip = wheel, flip
+        self:setImage(wheel, flip)
+    end
     if self.frame % (m.underwater and SMOKE_EVERY * 3 or SMOKE_EVERY) == 0 then
         local cx, cy = self:cigarTip()
         self:puff(cx, cy - 1, 1, 4)

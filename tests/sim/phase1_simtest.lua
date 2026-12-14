@@ -180,8 +180,8 @@ SimTest.add("scoring: fast, airborne and harpoon bonuses", function()
     SimTest.waitFrames(4)
     SimTest.expect(not game.player.onGround, "in the air")
     heli:takeDown("harpoon")
-    -- 100 base + FAST 100 + AIRBORNE 250 + HARPOON 200
-    SimTest.expectEq(game.score.total, 650, "all three bonuses")
+    -- 100 base + FAST 100 + AIRBORNE 75 + HARPOON 200
+    SimTest.expectEq(game.score.total, 475, "all three bonuses")
     SimTest.waitFrames(2)
     SimTest.screenshot("48_bonus_popup")
 end)

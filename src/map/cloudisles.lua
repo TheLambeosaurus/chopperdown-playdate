@@ -38,7 +38,8 @@ function Cloud:init(x, y, w, drift)
     Cloud.super.init(self, cloudImage(w or 60))
     self.tag = "cloud"
     self.homeX, self.drift = x, drift or 0
-    self.t = rand(0, 600)
+    if self.drift == 0 then self:setUpdatesEnabled(false) end
+    self.t = Rngs.hazards:random(0, 600)
     self:setCenter(0.5, 0)
     self:moveTo(x, y)
     self:setCollideRect(0, 2, self.width, 6)
@@ -161,7 +162,7 @@ function Wind:init()
     Wind.super.init(self)
     self.dir = 1
     self.t = 0
-    self.calmLeft = rand(CALM_MIN, CALM_MAX)
+    self.calmLeft = Rngs.hazards:random(CALM_MIN, CALM_MAX)
     self.gustLeft = 0
     self.streaks = WindStreaks()
     self:setSize(1, 1)
@@ -174,7 +175,7 @@ function Wind:gusting()
 end
 
 function Wind:gust(dir)
-    self.dir = dir or (rand(2) == 1 and 1 or -1)
+    self.dir = dir or (Rngs.hazards:random(2) == 1 and 1 or -1)
     self.gustLeft = GUST_FRAMES
     self.streaks.dir = self.dir
     self.streaks:setVisible(true)
@@ -190,7 +191,7 @@ function Wind:update()
         end
         if self.gustLeft == 0 then
             self.streaks:setVisible(false)
-            self.calmLeft = rand(CALM_MIN, CALM_MAX)
+            self.calmLeft = Rngs.hazards:random(CALM_MIN, CALM_MAX)
         end
     else
         self.calmLeft -= 1
@@ -228,7 +229,7 @@ function SkyRescue:update()
         p.position.x, p.position.y = self.safeX, self.safeY - 30
         p.vx, p.vy = 0, 0
         p:moveTo(p.position.x, p.position.y)
-        p:hit({ammo = {damage = FALL_DAMAGE}})
+        p:hit({ammo = {source = "Fall", damage = FALL_DAMAGE}})
         for _ = 1, 5 do Effects.smoke(p.position.x + rand(-16, 16), p.position.y, 4, 3) end
         Popup(p.position.x, p.position.y - 50, {"CAUGHT BY", "A CLOUD!"})
     end

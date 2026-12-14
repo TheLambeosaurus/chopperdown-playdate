@@ -1,5 +1,13 @@
 -- Timed power-ups dropped by crates.
 
+-- Gameplay advances at 30 simulation ticks per second, including during
+-- slow draws. No reload or perk time elapses in the system menu.
+RunClock = {}
+function RunClock.now()
+    if RunClock.frame then return math.floor(RunClock.frame / 30 * 1000) end
+    return playdate.getCurrentTimeMilliseconds()
+end
+
 PERK_NAMES = {
     INVINCIBLE = "INVINCIBLE",
     ADD_HEALTH = "ADD_HEALTH",
@@ -19,7 +27,7 @@ function Perk:init(label, durationSeconds, value)
 end
 
 function Perk:activate()
-    self.startTimeMS = playdate.getCurrentTimeMilliseconds()
+    self.startTimeMS = RunClock.now()
 end
 
 function Perk:deactivate()
@@ -28,12 +36,12 @@ end
 
 function Perk:isActive()
     return self.startTimeMS ~= nil
-        and playdate.getCurrentTimeMilliseconds() - self.startTimeMS < self.durationMS
+        and RunClock.now() - self.startTimeMS < self.durationMS
 end
 
 function Perk:secondsLeft()
     if not self:isActive() then return 0 end
-    local elapsed = playdate.getCurrentTimeMilliseconds() - self.startTimeMS
+    local elapsed = RunClock.now() - self.startTimeMS
     return math.ceil((self.durationMS - elapsed) / 1000)
 end
 
@@ -83,15 +91,18 @@ function updateEnemyAnimation(sprite)
     end
 end
 
--- the timed perk that runs out last, for the HUD (nil when none active)
+-- the timed perk that runs out first, for the HUD (nil when none active)
 function activePerk()
-    local best
+    local best, count = nil, 0
     for _, perk in pairs(PERKS) do
-        if perk:isActive() and (not best or perk:secondsLeft() > best:secondsLeft()) then
-            best = perk
+        if perk.startTimeMS and perk:isActive() then
+            count += 1
+            local expires = perk.startTimeMS + perk.durationMS
+            local earliest = best and (best.startTimeMS + best.durationMS)
+            if not earliest or expires < earliest or (expires == earliest and perk == PERKS.INVINCIBLE) then best = perk end
         end
     end
-    return best
+    return best, count
 end
 
 function resetPerks()

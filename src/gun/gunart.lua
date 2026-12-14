@@ -841,6 +841,11 @@ local SHOTS <const> = {
 local sheets, icons, shots = {}, {}, {}
 
 local function build(name)
+    if not Assets.exporting then
+        sheets[name] = Assets.imagetable("baked/"..name)
+        icons[name] = Assets.image("baked/"..name.."-icon")
+        return
+    end
     local frames, tip = BUILD[name]()
     sheets[name], icons[name] = layout(name, frames, tip)
 end

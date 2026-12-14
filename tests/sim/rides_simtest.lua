@@ -280,3 +280,35 @@ SimTest.add("rides: in a hotwired chopper the door minigun is your only gun", fu
     SimTest.waitFrames(3)
     SimTest.expect(not game.gun.gun.vehicleOnly, "your own gun back when you bail out")
 end)
+
+SimTest.add("rides: vehicle stream preserves individual sweeps, cover, and restart cleanup", function()
+    local game = onLevel("jungle")
+    local count = 0
+    local function obstacle(x,tag)
+        local s = gfx.sprite.addEmptyCollisionSprite(x,90,4,20) --[[@as any]]
+        s.tag = tag
+        s.hit = function(_,shot)
+            SimTest.expectEq(shot.ammo, AMMO_TYPE.MACHINEGUN_BULLET, "vehicle ammo")
+            count += 1
+            return true
+        end
+        return s
+    end
+    local cover = obstacle(126,"wall")
+    local target = obstacle(132,"soldier")
+    local function pair()
+        for i=1,2 do Bullet.vehicle(120,96+i,0,AMMO_TYPE.MACHINEGUN_BULLET) end
+        SimTest.waitFrames(4)
+    end
+    pair()
+    SimTest.expectEq(count,0,"cover stops the pair")
+    cover:remove()
+    pair()
+    SimTest.expectEq(count,2,"both shots register")
+    SimTest.expectEq(H.countClass(VehicleRounds),0,"empty layer removed")
+    target:remove()
+    Bullet.vehicle(120,96,0,AMMO_TYPE.MACHINEGUN_BULLET)
+    game:newGame(1234)
+    SimTest.waitFrames(2)
+    SimTest.expectEq(H.countClass(VehicleRounds),0,"no rounds survive a restart")
+end)

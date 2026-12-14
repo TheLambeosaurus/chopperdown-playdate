@@ -110,6 +110,7 @@ local cache = {}
 
 function LanderArt.imagetable(scale)
     scale = scale or 1
+    if not Assets.exporting then return Assets.scaledImagetable("baked/lander", scale) end
     if cache[scale] then return cache[scale] end
     local frames = {}
     for i = 1, 4 do frames[i] = edged(body(({3, 2, 3, 1})[i], false)) end

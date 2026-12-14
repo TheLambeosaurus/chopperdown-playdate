@@ -42,7 +42,7 @@ for i = 1, 8 do first[i] = pes1[i].note end
 T.eq(table.concat(first, " "), "65 67 65 67 69 72 70 72", "pes I: Sing cuccu nu, sing cuccu")
 T.eq(pes2[1].note, 72, "pes II starts on C")
 
--- the band: the same eleven players as Hava Nagila
+-- the band: the same eleven players
 local parts = Sumer.build()
 T.eq(#parts, 11, "a part for each")
 for i, part in ipairs(parts) do

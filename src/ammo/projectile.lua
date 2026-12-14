@@ -178,6 +178,10 @@ function Projectile:bounceOff(normal)
         self.vx = -self.vx * ammo.restitution
     end
     self.bounces -= 1
+    if normal.y<0 and self.ammo==AMMO_TYPE.GRENADE then Duets.bank(self.x) end
+    self.banked = true
+    Sfx.knock()
+    BeatMark(self.x, self.y, "ring", 12)
 end
 
 -- blows up where it is
@@ -185,13 +189,26 @@ function Projectile:explode()
     local size = self.ammo.blastSize
     if size then
         size *= 1 + self.charge * 0.5   -- a charged a-bomb blasts wider
-        Effects.blast(self.x, self.y, size)
-        if size >= 30 then Sfx.explosion() else Sfx.smallBlast() end
+        if self.ammo == AMMO_TYPE.ABOMB then
+            BeatMark(self.x, self.y, "double", size)
+            Mastery.earn("ABOMB")
+        else
+            Effects.blast(self.x, self.y, size)
+            Sfx.smallBlast()
+        end
     end
     -- (the new balance: blasts hurt what's round them, not just what they hit)
     local splash = self.ammo.splash
+    local hits, finishes, contact, finish = 0, 0, nil, nil
     if splash then
-        Damage.area(self.x, self.y, splash.radius * (1 + self.charge * 0.5), splash.damage, self.directHit)
+        hits, finishes, contact, finish = Damage.area(self.x, self.y, splash.radius * (1 + self.charge * 0.5), splash.damage, self.directHit, self.ammo == AMMO_TYPE.RPG)
+    end
+    if self.directHit and self.directHit.tag ~= "prop" then hits += 1 end
+    if self.banked and (finishes > 0 or Damage.finished(self.directHit)) then Mastery.earn("GRENADE",nil,finish or self.directHit) end
+    if self.ammo == AMMO_TYPE.RPG then Duets.splash(self.directHit) end
+    if self.ammo == AMMO_TYPE.RPG and hits >= 2 then
+        BeatMark(self.x, self.y, "double", 30)
+        Mastery.earn("RPG",nil,contact or self.directHit)
     end
     if self.ammo.terrainRadius and Map.current then
         Map.current:blast(self.x, self.y, self.ammo.terrainRadius)

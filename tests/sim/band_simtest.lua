@@ -2,7 +2,7 @@
 -- The creatures' band: mythical creatures climb a rope up the mountain,
 -- cross to the fixed rope on the left peak and slide down it into the cave,
 -- one at a time, each adding its instrument to the song,
--- until they all play together around the fire. They play Hava Nagila,
+-- until they all play together around the fire. They play
 -- Sumer is icumen in, Hidden Past or the Agincourt Carol. (Music is muted in tests; Music.state
 -- says what would play.)
 
@@ -31,7 +31,7 @@ SimTest.add("band: bigfoot comes first, ropes his way over the peak and down int
     local band = game.band
     SimTest.expectEq(band.members, 0, "nobody in the cave yet")
     SimTest.expect(band:current() == nil and not band.walkerSprite:isVisible(), "nobody walking at first")
-    SimTest.expect(band.waitLeft >= 1 * 30 and band.waitLeft <= 2 * 30, "bigfoot comes right away: " .. band.waitLeft)
+    SimTest.expect(band.waitLeft + RunClock.frame >= 1 * 30 and band.waitLeft + RunClock.frame <= 2 * 30, "bigfoot comes right away: " .. band.waitLeft)
     SimTest.expect(not Music.state.playing, "no music before him")
     SimTest.expect(not band.cutawaySprite:isVisible(), "the cave's closed")
     SimTest.screenshot("130_band_cave")
@@ -211,33 +211,30 @@ SimTest.add("band: plays different songs, one picked in the settings or taking t
     Settings.set("songWaves", 2)
     game.director.wave = 1
     SimTest.waitFrames(2)
-    SimTest.expectEq(Music.state.song, "hava nagila", "waves 1-2: Hava Nagila")
+    SimTest.expectEq(Music.state.song, "sumer", "waves 1-2: Sumer is icumen in")
+    SimTest.expect(Music.state.playing and Music.state.members == 3, "the same three play it")
     game.director.wave = 3
     SimTest.waitFrames(2)
-    SimTest.expectEq(Music.state.song, "sumer", "waves 3-4: Sumer is icumen in")
-    SimTest.expect(Music.state.playing and Music.state.members == 3, "the same three play it")
-    game.director.wave = 5
-    SimTest.waitFrames(2)
-    SimTest.expectEq(Music.state.song, "hidden past", "waves 5-6: Hidden Past")
+    SimTest.expectEq(Music.state.song, "hidden past", "waves 3-4: Hidden Past")
     SimTest.expectEq(Music.credit(), "Kevin MacLeod", "credited when it's announced")
     SimTest.expect(Music.credit("sumer") == nil, "(traditional songs need no credit)")
+    game.director.wave = 5
+    SimTest.waitFrames(2)
+    SimTest.expectEq(Music.state.song, "agincourt", "waves 5-6: the Agincourt Carol")
+    SimTest.expect(Music.credit() == nil, "(traditional: no credit line)")
     game.director.wave = 7
     SimTest.waitFrames(2)
-    SimTest.expectEq(Music.state.song, "agincourt", "waves 7-8: the Agincourt Carol")
-    SimTest.expect(Music.credit() == nil, "(traditional: no credit line)")
-    game.director.wave = 9
-    SimTest.waitFrames(2)
-    SimTest.expectEq(Music.state.song, Music.SONGS[5].key, "then the maps' songs")
+    SimTest.expectEq(Music.state.song, Music.SONGS[4].key, "then the maps' songs")
     Settings.set("songWaves", 1)
     game.director.wave = 2
     SimTest.waitFrames(2)
-    SimTest.expectEq(Music.state.song, "sumer", "every wave, if set so")
-    game.director.wave = 4
+    SimTest.expectEq(Music.state.song, "hidden past", "every wave, if set so")
+    game.director.wave = 3
     SimTest.waitFrames(2)
-    SimTest.expectEq(Music.state.song, "agincourt", "(wave 4: the fourth song)")
-    Settings.set("bandSong", "hava nagila")
+    SimTest.expectEq(Music.state.song, "agincourt", "(wave 3: the third song)")
+    Settings.set("bandSong", "tico tico")
     SimTest.waitFrames(2)
-    SimTest.expectEq(Music.state.song, "hava nagila", "one song, whatever the wave")
+    SimTest.expectEq(Music.state.song, "tico tico", "one song, whatever the wave")
     Settings.set("bandSong", "sumer")
     game.director.wave = 1
     SimTest.waitFrames(2)
@@ -306,7 +303,7 @@ local function probe(song)
 end
 
 SimTest.add("band: the sequencer really plays every song: steps advance and notes sound (at zero volume)", function()
-    probe("hava nagila")
+    probe("tico tico")
     probe("sumer")
     probe("hidden past")
     probe("agincourt")

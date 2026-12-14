@@ -56,7 +56,13 @@ end
 -- same however the player plays. Game reseeds them in newGame.
 Rngs = {helis = Rng.new(1), crates = Rng.new(2)}
 
+-- Keep random draws for decoration and music out of gameplay decisions.
+local streams = {"tactics", "drops", "rides", "hazards", "spread", "wrecks"}
+for _, key in ipairs(streams) do Rngs[key] = Rng.new(1) end
+
 function seedRngs(seed)
     Rngs.helis:seed(seed)
     Rngs.crates:seed(seed * 7 + 13)
+    local mix = Rng.new(seed)
+    for _, key in ipairs(streams) do Rngs[key]:seed(mix:next()) end
 end

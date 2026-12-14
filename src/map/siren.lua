@@ -108,6 +108,7 @@ end
 function SirenPost:init(x, y, onStrike)
     SirenPost.super.init(self)
     self.tag = "siren"
+    Crank.watch(self)
     self.clearsOnLevelChange = true
     self.onStrike = onStrike
     self.wound = 0          -- seconds of wailing so far
@@ -132,7 +133,6 @@ end
 function SirenPost:landed()
     self.falling = false
     self:moveTo(self.x, self.groundY)
-    Popup(self.x, self.groundY - 60, {"CRANK THE SIREN!"})
 end
 
 function SirenPost:update()
@@ -150,7 +150,7 @@ function SirenPost:update()
     self.lifeLeft -= 1
     if self.lifeLeft <= 0 then self:destroy() return end
     local player = Player.current
-    local near = player and not Crank.docked and abs(player.position.x - self.x) < REACH
+    local near = Crank.focus == self and player and not Crank.docked and abs(player.position.x - self.x) < REACH
         and abs(player.position.y - self.y) < 40
     local turned = near and abs(Crank.change) or 0
     self.spin = self.spin * 0.8 + turned * 0.2
@@ -194,6 +194,7 @@ function SirenPost:draw()
 end
 
 function SirenPost:destroy()
+    Crank.forget(self)
     self.meter:remove()
     self:remove()
 end

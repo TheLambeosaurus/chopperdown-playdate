@@ -121,6 +121,7 @@ function Spear:init(gun, x, y, angle, ammo)
     self:moveTo(x + half * cos(rad(angle)), y + half * sin(rad(angle)))
     self:add()
 
+    self.knot,self.live,self.spent=nil,nil,false
     self.rope = SpearRope()
 end
 
@@ -148,6 +149,13 @@ function Spear:update()
                 self:destroy()   -- glances off the armour
                 return
             elseif other.tag == "helicopter" and other:takeDown("harpoon") then
+                local p = Player.current
+                if p and not p.vehicle and not p.onGround and math.abs(p.vy) < 45 then
+                    BeatMark(self.x, self.y, "double", 8)
+                    Music.cue(1046)
+                    Mastery.earn("SPEAR",nil,other)
+                end
+                if p then p.tether,self.hookTick = self,RunClock.frame end
                 self.hookedHelicopter = other
                 self.hookX, self.hookY = self.x - other.x, self.y - other.y
                 self:clearCollideRect()
@@ -165,15 +173,21 @@ function Spear:update()
 
     -- the line droops as it pays out, and goes taut once hooked
     local mx, my = self.gun:muzzle()
+    if Player.current and Player.current.tether==self and Debug.game.gun~=self.gun then
+        mx,my=Player.current.x,Player.current.y-16
+    end
     local sag, shake = 0, 0
     if not heli then
         local dx, dy = self.x - mx, self.y - my
         sag = min(MAX_SAG, math.sqrt(dx * dx + dy * dy) * 0.06)
     end
+    if self.hookedHelicopter then Duets.knot(self) end
     self.rope:connect(mx, my, self.x, self.y, sag, shake)
 end
 
 function Spear:destroy()
+    if Player.current and Player.current.tether==self then Player.current.tether=nil end
+    if self.knot then self.knot:remove() end
     self.rope:remove()
     self:remove()
 end

@@ -117,6 +117,7 @@ local cache = {}
 -- the boat's imagetable at a scale (0.6: the fast little one)
 function BoatArt.imagetable(scale)
     scale = scale or 1
+    if not Assets.exporting then return Assets.scaledImagetable("baked/boat", scale) end
     if cache[scale] then return cache[scale] end
     local frames = {}
     for i = 1, 4 do frames[i] = edged(body((i - 1) // 2, i - 1, false)) end

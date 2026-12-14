@@ -10,7 +10,7 @@ Effects = {}
 
 local function calm()
     -- respect the system "Reduce Flashing" accessibility setting
-    return playdate.getReduceFlashing()
+    return playdate.getReduceFlashing() or Save.get("reduceShake")
 end
 
 -- ---------------------------------------------------------------- impact
@@ -74,30 +74,36 @@ class("Blast").extends(gfx.sprite)
 
 local SPARK_GRAVITY <const> = 0.35
 
--- finished blasts' images, by size, for the next ones (a new image for
--- every blast is memory the Playdate only gets back when it collects)
-local blastImages = {}
-local function blastImage(side)
-    local free = blastImages[side]
-    local img = free and table.remove(free)
-    if img then
-        img:clear(gfx.kColorClear)
-        return img
-    end
-    return gfx.image.new(side, side, gfx.kColorClear)
-end
-local function freeBlastImage(img, side)
-    local free = blastImages[side]
-    if not free then
-        free = {}
-        blastImages[side] = free
-    end
-    if #free < 4 then free[#free + 1] = img end
+-- Reuse frames baked from the original particle simulation. Keeping
+-- three sizes bounds memory even in the boss finale.
+local function blastFrames(size)
+    return Assets.imagetable("baked/blast" .. (size < 14 and 10 or size < 22 and 18 or 26))
 end
 
 function Blast:init(x, y, size)
     Blast.super.init(self)
+    self.frames = blastFrames(size)
+    self.frame = 0
+    self.first = calm() and 4 or 1
+    self.flip = rand(0, 1)
+    self:setImage(self.frames[self.first], self.flip)
+    self:setZIndex(Z.EFFECT)
+    self:moveTo(x, y)
+    self:add()
+end
 
+function Blast:update()
+    local f = self.frame + 1
+    self.frame = f
+    if f >= 44 then self:remove()
+    elseif f <= 3 or f % 2 == 0 then
+        local index = f <= 3 and f + 1 or 3 + f // 2
+        if index > self.first then self:setImage(self.frames[index], self.flip) end
+    end
+end
+
+-- Source animation for tools/bake_sprites.sh.
+function Blast:seed(size)
     self.size = size
     self.frame = 0
     self.half = size * 3            -- the sprite is a box around the center
@@ -115,14 +121,6 @@ function Blast:init(x, y, size)
         }
     end
 
-    -- drawn into its own image once a frame (the shake and the debris make
-    -- the screen behind it redraw in pieces: each would draw it again)
-    self.image = blastImage(self.half * 2)
-    self:setImage(self.image)
-    self:setZIndex(Z.EFFECT)
-    self:moveTo(x, y)
-    self:redraw()
-    self:add()
 end
 
 -- polygon points for a spiky burst: 14 spikes of random length
@@ -137,43 +135,34 @@ function Blast.burst(cx, cy, r)
     return points
 end
 
-function Blast:update()
-    self.frame += 1
-    local alive = self.frame < 10   -- the fireball itself
-    for _, s in ipairs(self.sparks) do
-        if self.frame <= s.life then
-            s.x += s.vx
-            s.y += s.vy
-            s.vy += SPARK_GRAVITY
-            alive = true
+function Blast.export(size)
+    local b, frames = {}, {}
+    Blast.seed(b, size)
+    for f=0,42 do
+        b.frame = f
+        if f > 0 then
+            for _, s in ipairs(b.sparks) do
+                s.x += s.vx
+                s.y += s.vy
+                s.vy += SPARK_GRAVITY
+            end
+            for _, p in ipairs(b.smoke) do
+                if f >= p.start then
+                    p.x += p.vx
+                    p.y += p.vy
+                    p.r += 0.25
+                end
+            end
+        end
+        if f <= 3 or f % 2 == 0 then
+            local image = gfx.image.new(size*6, size*6, gfx.kColorClear)
+            gfx.pushContext(image)
+            Blast.render(b)
+            gfx.popContext()
+            frames[#frames+1] = image
         end
     end
-    for _, p in ipairs(self.smoke) do
-        if self.frame >= p.start and self.frame <= p.start + p.life then
-            p.x += p.vx
-            p.y += p.vy
-            p.r += 0.25
-            alive = true
-        elseif self.frame < p.start then
-            alive = true
-        end
-    end
-    if not alive then
-        self:remove()
-        freeBlastImage(self.image, self.half * 2)
-    elseif self.frame < 4 or self.frame % 2 == 0 then
-        -- (after the first flash, redrawn every other frame: a whole blast
-        -- each frame cost the Playdate 1-2 ms apiece)
-        self:redraw()
-    end
-end
-
-function Blast:redraw()
-    self.image:clear(gfx.kColorClear)
-    gfx.pushContext(self.image)
-        self:render()
-    gfx.popContext()
-    self:markDirty()
+    return frames
 end
 
 function Blast:render()
@@ -191,7 +180,7 @@ function Blast:render()
     end
 
     -- fireball: a white flash with a dark rim, then a churning dark core
-    if f <= 2 and not calm() then
+    if f <= 2 then
         -- jagged starburst: a black spiky ring around a white-hot core
         local r = size * (0.5 + 0.25 * f)
         gfx.setColor(gfx.kColorBlack)
@@ -250,11 +239,13 @@ end
 
 -- convenience wrappers
 function Effects.impact(x, y)
-    Impact(x, y)
+    local sx = x + gfx.getDrawOffset()
+    if sx > -24 and sx < DISPLAY_WIDTH + 24 then Impact(x, y) end
 end
 
 function Effects.blast(x, y, size)
-    Blast(x, y, size)
+    local sx = x + gfx.getDrawOffset()
+    if sx > -90 and sx < DISPLAY_WIDTH + 90 then Blast(x, y, size) end
     if size >= 20 then
         Effects.shake(min(6 + size // 4, 16), min(2 + size / 10, 6))
     end
@@ -322,9 +313,11 @@ function Popup:findSpot(x, y)
     end
     local others = livePopups
     local w, h = self.width, self.height
-    if not popupAt(x, y, w, h, others) then return x, y end
     local left = -gfx.getDrawOffset()
     local right = left + DISPLAY_WIDTH
+    x = clamp(x, left + w / 2 + 4, right - w / 2 - 4)
+    y = clamp(y, h / 2 + 48, DISPLAY_HEIGHT - h / 2 - 18)
+    if not popupAt(x, y, w, h, others) then return x, y end
     for _, dir in ipairs({1, -1}) do
         local cx = x
         for _ = 1, #others + 1 do   -- (each step passes one more)
@@ -462,37 +455,48 @@ local SMOKE_FRAMES <const> = 34
 -- A single grey puff that rises, grows and thins (burning wrecks).
 class("Smoke").extends(gfx.sprite)
 
+-- Each distinct puff is shared across trails. Move at the game rate,
+-- changing the dither and radius only once every four ticks.
+local clouds = {}
+local function puff(radius, growth, step)
+    local key = (radius * 32 + growth) * 16 + step
+    if clouds[key] then return clouds[key] end
+    local t = step * 4 / SMOKE_FRAMES
+    local r = radius + t * growth
+    local half = math.ceil(r) + 1
+    local img = gfx.image.new(half * 2, half * 2, gfx.kColorClear)
+    gfx.pushContext(img)
+    gfx.setColor(gfx.kColorBlack)
+    ditherBlack(0.55 * (1 - t), gfx.image.kDitherTypeBayer4x4)
+    gfx.fillCircleAtPoint(half, half, r)
+    gfx.popContext()
+    clouds[key] = img
+    return img
+end
+
 function Smoke:init(x, y, r, growth)
     Smoke.super.init(self)
-    self.r0 = r or 4
-    self.growth = growth or 10   -- how much the puff swells as it rises
+    self.clearsOnLevelChange = true
+    self.r0, self.growth = r or 4, growth or 10
     self.frame = 0
     self.drift = (rand() - 0.5) * 0.6
-    self:setSize(self.r0 * 2 + 24, self.r0 * 2 + 24)
+    self:setImage(puff(self.r0, self.growth, 0))
     self:setZIndex(Z.EFFECT)
     self:moveTo(x, y)
     self:add()
 end
 
 function Smoke:update()
-    self.frame += 1
-    if self.frame > SMOKE_FRAMES then
-        self:remove()
-        return
-    end
+    local f = self.frame + 1
+    self.frame = f
+    if f > SMOKE_FRAMES then self:remove() return end
     self:moveBy(self.drift, -0.7)
-    self:markDirty()
-end
-
-function Smoke:draw()
-    local t = self.frame / SMOKE_FRAMES
-    gfx.setColor(gfx.kColorBlack)
-    ditherBlack(0.55 * (1 - t), gfx.image.kDitherTypeBayer4x4)
-    gfx.fillCircleAtPoint(self.width / 2, self.height / 2, self.r0 + t * self.growth)
+    if f % 4 == 0 then self:setImage(puff(self.r0, self.growth, f // 4)) end
 end
 
 function Effects.smoke(x, y, r, growth)
-    Smoke(x, y, r, growth)
+    local sx = x + gfx.getDrawOffset()
+    if sx > -32 and sx < DISPLAY_WIDTH + 32 then Smoke(x, y, r, growth) end
 end
 
 -- ---------------------------------------------------------------- splash
@@ -560,6 +564,7 @@ local bubbles = 0
 class("Bubble").extends(gfx.sprite)
 
 function Bubble:init(x, y, size)
+    self.clearsOnLevelChange = true
     bubbles += 1
     Bubble.super.init(self, BUBBLE_IMAGES[size or rand(1, 3)])
     self.baseX = x
@@ -588,7 +593,8 @@ function Bubble:remove()
 end
 
 function Effects.bubble(x, y, size)
-    if bubbles >= MAX_BUBBLES then return end
+    local sx = x + gfx.getDrawOffset()
+    if sx < -48 or sx > DISPLAY_WIDTH + 48 or bubbles >= MAX_BUBBLES then return end
     Bubble(x, y, size)
 end
 
@@ -618,7 +624,9 @@ function Meter:init(label)
     self.value = 0
     self.blink = false
     self.labelW = METER_FONT:getTextWidth(label) + 3
-    self:setSize(self.labelW + METER_W + 2, 12)
+    self.image = gfx.image.new(self.labelW + METER_W + 2, 12, gfx.kColorClear)
+    self:setImage(self.image)
+    self:setUpdatesEnabled(false)
     self:setZIndex(Z.POPUP)
     self:add()
 end
@@ -627,19 +635,24 @@ end
 function Meter:show(x, y, value, blink)
     value = clamp(value, 0, 1)
     local shownBlink = blink and (playdate.getCurrentTimeMilliseconds() // 120) % 2 == 0
-    if math.floor(value * 40) ~= math.floor(self.value * 40) or shownBlink ~= self.shownBlink then
+    local step = math.floor(value*METER_W)
+    self.value = value
+    if step ~= self.step or shownBlink ~= self.shownBlink then
+        self.step, self.shownBlink = step, shownBlink
+        gfx.pushContext(self.image)
+        self:render()
+        gfx.popContext()
         self:markDirty()
     end
-    self.value, self.shownBlink = value, shownBlink
-    self:setVisible(true)
+    if self.hidden then self:setVisible(true) self.hidden = false end
     self:moveTo(math.floor(x), math.floor(y))
 end
 
 function Meter:hide()
-    self:setVisible(false)
+    if not self.hidden then self:setVisible(false) self.hidden = true end
 end
 
-function Meter:draw()
+function Meter:render()
     gfx.setColor(gfx.kColorWhite)
     gfx.fillRect(0, 0, self.width, self.height)
     gfx.setFont(METER_FONT)
@@ -653,5 +666,46 @@ function Meter:draw()
         gfx.fillRect(x, y, METER_W, METER_H)
     else
         gfx.fillRect(x + 1, y + 1, math.floor((METER_W - 2) * self.value), METER_H - 2)
+    end
+end
+
+-- Short-lived outlined marks. No collision boxes, timers or random draws.
+class("BeatMark").extends(gfx.sprite)
+function BeatMark:init(x, y, shape, radius, dx, dy)
+    BeatMark.super.init(self)
+    self.shape, self.r, self.age, self.size = shape, radius, 0, radius
+    self.dx, self.dy = dx or 0, dy or 0
+    self.reduced = calm()
+    self:setSize(radius*2+6, radius*2+6)
+    self:setZIndex(Z.PROJECTILE + 2)
+    self:moveTo(x, y)
+    self:add()
+end
+
+function BeatMark:update()
+    self.age += 1
+    if self.age >= (self.shape == "dash" and 5 or 10) then self:remove() return end
+    if not self.reduced then self:markDirty() end
+end
+
+function BeatMark:draw()
+    local c, kind = self.r + 3, self.shape
+    local size = self.size
+    local r = self.reduced and size or size * (0.32 + self.age * 0.075)
+    for line = 3, 1, -2 do
+        gfx.setLineWidth(line)
+        gfx.setColor(line == 3 and gfx.kColorWhite or gfx.kColorBlack)
+        if kind == "star" or kind == "split" then
+            for i = 0, 7 do
+                local x, y = math.cos(i*math.pi/4), math.sin(i*math.pi/4)
+                local a = kind == "split" and r * 0.55 or 0
+                gfx.drawLine(c+a*x,c+a*y,c+r*x,c+r*y)
+            end
+        elseif kind == "dash" then
+            gfx.drawLine(c,c,c+self.dx,c+self.dy)
+        else
+            gfx.drawCircleAtPoint(c,c,r)
+            if kind == "double" then gfx.drawCircleAtPoint(c,c,r*0.68) end
+        end
     end
 end
