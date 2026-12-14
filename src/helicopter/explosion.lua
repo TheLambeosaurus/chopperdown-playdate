@@ -58,6 +58,7 @@ function Explosion:init(x, y, facingLeft)
         piece:setCenter(0, 0)
         piece:setZIndex(Z.EXPLOSION)
         piece:moveTo(x + offsetX, y + offsetY)
+        piece:setUpdatesEnabled(false)
         piece:add()
         -- thrown away from the middle and upward, harder near the center
         local fromCenter = (offsetX + w / 2 - centerX) / centerX   -- -1 .. 1
@@ -81,9 +82,11 @@ function Explosion:update()
     end
 
     local done = self.frame >= LIFETIME_FRAMES
-    for _, piece in ipairs(self.pieces) do
+    for i = #self.pieces, 1, -1 do
+        local piece = self.pieces[i]
         if done or isOutOfWorld(piece.x, piece.y) then
             piece:remove()
+            table.remove(self.pieces, i)
         else
             piece.vy += GRAVITY
             piece.vx *= 0.98   -- a little air drag

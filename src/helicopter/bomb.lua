@@ -31,15 +31,18 @@ function Bomb:init(x, y, vx, vy)
     else
         self.vx, self.vy = (vx or 0) * DRIFT, 0
     end
-    local img = gfx.image.new(6, 8, gfx.kColorClear)
+    local img = gfx.image.new(8, 10, gfx.kColorClear)
     gfx.pushContext(img)
+        gfx.setColor(gfx.kColorWhite)
+        gfx.fillEllipseInRect(0, 2, 8, 8)
+        gfx.fillRect(1, 0, 6, 4)
         gfx.setColor(gfx.kColorBlack)
-        gfx.fillEllipseInRect(0, 2, 6, 6)
-        gfx.fillRect(1, 0, 4, 2)   -- tail fin
+        gfx.fillEllipseInRect(1, 3, 6, 6)
+        gfx.fillRect(2, 1, 4, 2)   -- tail fin
     gfx.popContext()
     self:setImage(img)
-    self:setCollideRect(0, 0, 6, 8)
-    self:setZIndex(Z.PROJECTILE)
+    self:setCollideRect(1, 1, 6, 8)
+    self:setZIndex(Z.WEATHER + 2)
     self:moveTo(x, y)
     self:add()
 end
@@ -66,7 +69,7 @@ function Bomb:explode()
     local r = BLAST_RADIUS
     for _, s in ipairs(gfx.sprite.querySpritesInRect(self.x - r, self.y - r, r * 2, r * 2)) do
         if s.tag == "player" then
-            (s --[[@as Player]]):hit({ammo = {damage = DAMAGE}})
+            (s --[[@as Player]]):hit({ammo = {source = "Bomb", damage = DAMAGE}})
         end
     end
     self:remove()

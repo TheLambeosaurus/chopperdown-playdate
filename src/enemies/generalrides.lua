@@ -258,7 +258,7 @@ function Torpedo:init(x, y, dir)
     self.clearsOnLevelChange = true
     self:setImage(TORPEDO, dir < 0 and gfx.kImageFlippedX or gfx.kImageUnflipped)
     self:setCollideRect(0, 0, 17, 7)
-    self:setZIndex(Z.PROJECTILE)
+    self:setZIndex(Z.WEATHER + 2)
     self:moveTo(x, y)
     self:add()
     Sfx.gun("launcher")
@@ -278,7 +278,7 @@ function Torpedo:update()
     if self.life % 4 < scale then Effects.bubble(self.x - self.dir * 9, self.y, 1) end
     for _, s in ipairs(self:overlappingSprites()) do
         if s.tag == "player" then
-            (s --[[@as Player]]):hit({ammo = {damage = TORPEDO_DAMAGE}})
+            (s --[[@as Player]]):hit({ammo = {source = "Torpedo", damage = TORPEDO_DAMAGE}})
             self:burst()
             return
         elseif s.tag == "wall" then
@@ -382,11 +382,11 @@ class("FlamePuff").extends(gfx.sprite)
 function FlamePuff:init(x, y, dir, burst)
     FlamePuff.super.init(self)
     self.dir, self.burst, self.t = dir, burst, 0
-    self.vy = (rand() - 0.6) * 0.6
+    self.vy = (Rngs.rides:random() - 0.6) * 0.6
     self.clearsOnLevelChange = true
     self:setSize(22, 22)
     self:setCollideRect(5, 5, 12, 12)
-    self:setZIndex(Z.PROJECTILE)
+    self:setZIndex(Z.WEATHER + 2)
     self:moveTo(x, y)
     self:add()
 end
@@ -402,7 +402,7 @@ function FlamePuff:update()
         if s.tag == "player" and not self.burst.hit then
             self.burst.hit = true   -- once a burst: you get singed, not roasted
             local player = s --[[@as Player]]
-            player:hit({ammo = {damage = FLAME_DAMAGE}})
+            player:hit({ammo = {source = "Flames", damage = FLAME_DAMAGE}})
         elseif s.tag == "wall" then
             self:remove()
             return

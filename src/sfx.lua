@@ -11,30 +11,34 @@ local function voice(waveform, attack, decay, sustain, release, volume)
     return s
 end
 
-local voices <const> = {
-    lightGun = voice(snd.kWaveNoise, 0, 0.04, 0, 0.02, 0.25),
-    heavyGun = voice(snd.kWaveNoise, 0, 0.18, 0, 0.08, 0.45),
-    launcher = voice(snd.kWaveSquare, 0, 0.12, 0, 0.05, 0.2),
-    rail = voice(snd.kWaveSawtooth, 0, 0.25, 0, 0.1, 0.3),
-    enemyGun = voice(snd.kWaveSquare, 0, 0.03, 0, 0.02, 0.08),
-    heliHit = voice(snd.kWaveTriangle, 0, 0.03, 0, 0.01, 0.3),
-    playerHurt = voice(snd.kWaveSawtooth, 0, 0.12, 0, 0.05, 0.3),
-    crash = voice(snd.kWaveSawtooth, 0.02, 0.6, 0.2, 0.2, 0.25),
-    explosion = voice(snd.kWaveNoise, 0, 0.8, 0, 0.4, 0.7),
-    explosionLow = voice(snd.kWaveSine, 0, 0.6, 0, 0.3, 0.6),
-    pickup = voice(snd.kWaveSquare, 0, 0.07, 0.3, 0.05, 0.2),
-    gameOver = voice(snd.kWaveTriangle, 0.01, 0.3, 0.4, 0.3, 0.35),
-    siren = voice(snd.kWaveTriangle, 0.03, 0, 1, 0.08, 0.3),
-    jet = voice(snd.kWaveNoise, 0.3, 0.8, 0.3, 0.6, 0.5),
+local presets <const> = {
+    chain = {snd.kWaveTriangle, 0, 0.08, 0.12, 0.07, 0.25},
+    lightGun = {snd.kWaveNoise, 0, 0.04, 0, 0.02, 0.25},
+    heavyGun = {snd.kWaveNoise, 0, 0.18, 0, 0.08, 0.45},
+    launcher = {snd.kWaveSquare, 0, 0.12, 0, 0.05, 0.2},
+    rail = {snd.kWaveSawtooth, 0, 0.25, 0, 0.1, 0.3},
+    enemyGun = {snd.kWaveSquare, 0, 0.03, 0, 0.02, 0.08},
+    heliHit = {snd.kWaveTriangle, 0, 0.03, 0, 0.01, 0.3},
+    playerHurt = {snd.kWaveSawtooth, 0, 0.12, 0, 0.05, 0.3},
+    crash = {snd.kWaveSawtooth, 0.02, 0.6, 0.2, 0.2, 0.25},
+    explosion = {snd.kWaveNoise, 0, 0.8, 0, 0.4, 0.7},
+    explosionLow = {snd.kWaveSine, 0, 0.6, 0, 0.3, 0.6},
+    pickup = {snd.kWaveSquare, 0, 0.07, 0.3, 0.05, 0.2},
+    gameOver = {snd.kWaveTriangle, 0.01, 0.3, 0.4, 0.3, 0.35},
+    siren = {snd.kWaveTriangle, 0.03, 0, 1, 0.08, 0.3},
+    jet = {snd.kWaveNoise, 0.3, 0.8, 0.3, 0.6, 0.5},
 }
 
+-- Music-only play should not keep a bank of idle synths in the mixer.
+local voices = {}
 local enabled = false
 local muted = false
+local cues = false
 
 Sfx = {}
 
-function Sfx.setEnabled(value)
-    enabled = value
+function Sfx.setEnabled(value, cuesOnly)
+    enabled, cues = value, cuesOnly or false
 end
 
 -- silences everything for good, whatever the sound setting (tests, autoplay)
@@ -43,9 +47,14 @@ function Sfx.muteAll()
 end
 
 local function play(name, pitch, length, delay)
-    if muted or not enabled then return end
+    if muted or not (enabled or (cues and (name == "pickup" or name == "playerHurt" or name == "gameOver" or name == "chain"))) then return end
     local when = delay and (snd.getCurrentTime() + delay) or nil
-    voices[name]:playNote(pitch, 1, length, when)
+    local synth = voices[name]
+    if not synth then
+        synth = voice(table.unpack(presets[name]))
+        voices[name] = synth
+    end
+    synth:playNote(pitch, 1, length, when)
 end
 
 -- Gun sounds are picked per weapon in gun_ammo_types.lua (sound field).
@@ -103,6 +112,15 @@ function Sfx.pickup()
     play("pickup", 784, 0.1, 0.16)
 end
 
+function Sfx.chain(n)
+    if n == 0 then
+        play("chain", 330, 0.08)
+        play("chain", 196, 0.10, 0.09)
+    else
+        play("chain", 392 * 2 ^ ((n - 1) / 4), 0.09)
+    end
+end
+
 function Sfx.gameOver()
     play("gameOver", 392, 0.3)
     play("gameOver", 330, 0.3, 0.3)
@@ -117,4 +135,9 @@ end
 
 function Sfx.jet()
     play("jet", 300, 1.4)
+end
+
+function Sfx.knock()
+    play("heliHit", 196, 0.06)
+    play("heliHit", 130, 0.04, 0.045)
 end

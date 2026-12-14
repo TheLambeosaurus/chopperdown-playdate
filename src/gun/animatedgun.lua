@@ -10,7 +10,7 @@ import 'settings'
 
 local gfx <const> = playdate.graphics
 local cos <const>, sin <const>, rad <const>, floor <const> = math.cos, math.sin, math.rad, math.floor
-local now <const> = playdate.getCurrentTimeMilliseconds
+local now <const> = RunClock.now
 
 -- rotating a sprite is costly, so the angle is snapped to this many degrees
 -- and the sprite is only re-rotated when the snapped angle changes
@@ -39,6 +39,8 @@ function AnimatedGun:init(gun)
     local sheet, muzzleInset, look = gunSheet(gun)
     AnimatedGun.super.init(self, sheet)
 
+    self.pairUntil, self.lastSide, self.lastHit = nil,nil,nil
+    self.onSpend = nil
     self.gun = gun   -- inventory entry: a GUN_TYPE copy with its own ammo count
     self.hold = look or gun   -- where it's held (xOffset etc.): the look's own, or the gun's
     self.kick = look and look.kick   -- a jolt of the screen when it fires
@@ -46,13 +48,20 @@ function AnimatedGun:init(gun)
     -- (or muzzleInset in from it)
     self.muzzleDistance = self.imagetable[1]:getSize() / 2 - muzzleInset
     self.reloadMS = gun.reloadTime * 1000
-    self.lastShotMS = nil
+    self.lastShotMS = gun.lastShotMS
+    self.turnDegrees, self.turns, self.burst, self.beatUntil = 0, 0, 0, -1
+    self.queueUntil = nil
     self.triggerHeld = false
     self.angle = 270
     self.shownAngle = nil
     self.flipped = false
     self.targetX, self.targetY = 0, 0
-    self.heat, self.jamLeft, self.spinShots, self.spin = 0, 0, 0, 0
+    self.heat, self.jamLeft, self.spinShots, self.spin = gun.heat or 0, gun.jamLeft or 0, 0, 0
+
+    local away = math.max(0, RunClock.frame - (gun.stowedAt or RunClock.frame))
+    self.heat = math.max(0, self.heat - away * GATLING_COOL)
+    self.jamLeft = math.max(0, self.jamLeft - away)
+    self.wasHeld, self.buttonPace = false, false
 
     self:addState("fire", nil, nil, {frames = gun.framesNormal, loop = false, nextAnimation = "reloading"})
     self:addState("fire_flipped", nil, nil, {frames = gun.framesFlipped, loop = false, nextAnimation = "reloading_flipped"})
@@ -88,7 +97,7 @@ end
 
 -- the crank spins the barrels: rounds come out as fast as it turns
 function AnimatedGun:updateGatling()
-    local turned = math.abs(Crank.change)
+    local turned = Crank.focus == "spin" and math.abs(Crank.change) or 0
     self.spin = self.spin * 0.7 + turned * 0.3   -- smoothed, so one jerk doesn't jam it
     if self.jamLeft > 0 then
         self.jamLeft -= 1
@@ -96,11 +105,30 @@ function AnimatedGun:updateGatling()
         if self.jamLeft % 5 == 0 then Effects.smoke(self:muzzle()) end
         return
     end
+    if turned >= 3 then
+        if not self.lastTurn or RunClock.frame-self.lastTurn>8 then self.turns,self.turnDegrees=0,0 end
+        self.lastTurn = RunClock.frame
+        self.turnDegrees += turned
+        if self.turnDegrees>=360 then
+            self.turnDegrees -= 360
+            self.turns = self.turns%3+1
+            self.beatUntil = RunClock.frame+32
+            Music.accent(self.turns)
+        end
+    end
     local limit = Settings.get("gatlingOverheat")
     if limit ~= "never" and self.spin > limit then
         self.heat += GATLING_HEAT
     else
         self.heat = math.max(0, self.heat - GATLING_COOL)
+    end
+    if self.heat >= 0.8 and self.heat < 1 and turned >= 3 then
+        self.hotTicks = (self.hotTicks or 0) + 1
+        if self.hotTicks == 1 then Music.cue(523) end
+        if self.hotTicks == 3 then Music.cue(659) end
+        if self.hotTicks == 6 then Mastery.earn("MACHINE_GUN") end
+    else
+        self.hotTicks = 0
     end
     if self.heat >= 1 then
         self.heat, self.jamLeft, self.spinShots = 1, GATLING_JAM_FRAMES, 0
@@ -113,24 +141,38 @@ function AnimatedGun:updateGatling()
         Effects.smoke(self:muzzle())   -- running hot
     end
 
-    -- the crank still: B fires it as usual (so leaving the crank out never
-    -- leaves you with a dead gun)
-    if turned == 0 and self.spinShots < 1 then
-        if self.triggerHeld and self:canFire() then self:fire() end
+    -- One firing phase shared by both inputs. A ready press spends the
+    -- first shot immediately. Rotation only replaces a slower cadence.
+    local held = self.triggerHeld
+    if not held and Settings.get("gatling") == "crank+B" then
+        self.spinShots, self.wasHeld = 0, false
         return
     end
-    if Settings.get("gatling") == "crank+B" and not self.triggerHeld then
-        self.spinShots = 0
-        return
+    local rotation = turned >= 3 and turned / Settings.get("gatlingDegreesPerShot") or 0
+    local base = held and 1000 / (30 * self.reloadMS) or 0
+    self.buttonPace = held and base >= rotation
+    local pressed = held and not self.wasHeld
+    local ready = pressed and self:canFire()
+    if pressed and not ready and self.lastShotMS then
+        -- Carry elapsed cooldown when undocking or tapping during reload.
+        local elapsed=(now()-self.lastShotMS)/self.reloadMS
+        self.spinShots=math.max(self.spinShots,elapsed-base)
     end
-    self.spinShots = math.min(self.spinShots + turned / Settings.get("gatlingDegreesPerShot"), GATLING_MAX_PER_FRAME)
-    while self.spinShots >= 1 do
-        self.spinShots -= 1
-        self:fire(0, (math.random() * 2 - 1) * GATLING_SPREAD)
-        -- fire() schedules the next shot a reload later; the crank sets the
-        -- pace here, so don't let that pile up (it'd block B when docked)
+    self.wasHeld = held
+    if ready then
+        self.spinShots = math.max(1, self.spinShots + rotation)
+    else
+        self.spinShots += math.max(rotation, base)
+    end
+    local fired = 0
+    while self.spinShots >= 0.999999 and fired < GATLING_MAX_PER_FRAME do
+        self.spinShots = math.max(0, self.spinShots - 1)
+        fired += 1
+        local jitter = not self.buttonPace and (Rngs.spread:random() * 2 - 1) * GATLING_SPREAD or 0
+        self:fire(0, jitter)
         self.lastShotMS = now()
     end
+    self.spinShots = self.spinShots % 1
 end
 
 function AnimatedGun:update()
@@ -150,19 +192,27 @@ function AnimatedGun:update()
         self:showPose(self:canFire() and "ready" or "reloading")
     end
 
-    local snapped = floor(self.angle / ROTATION_STEP + 0.5) * ROTATION_STEP
+    local step = Debug.game and Debug.game.busy and 8 or ROTATION_STEP
+    local snapped = floor(self.angle / step + 0.5) * step
     if snapped ~= self.shownAngle then
         self.shownAngle = snapped
         self:setTurn(snapped)
     end
 
-    if self:gatling() then
+    local gatling = self:gatling()
+    if self.gun.gatling and not gatling then
+        self.heat = math.max(0, self.heat - GATLING_COOL)
+        self.jamLeft = math.max(0, self.jamLeft - 1)
+        self.wasHeld, self.spinShots, self.spin = false, 0, 0
+        self.hotTicks = 0
+    end
+    if gatling then
         self:updateGatling()
     elseif self.triggerHeld and (self.gun.shotsPerFrame or self:canFire()) then
         -- (the car gatling: several rounds every frame, spraying, no reload)
         local spray = self.gun.spray or 0
-        for _ = 1, self.gun.shotsPerFrame or 1 do
-            self:fire(nil, spray > 0 and (math.random() * 2 - 1) * spray or nil)
+        for round = 1, self.gun.shotsPerFrame or 1 do
+            self:fire(nil, spray > 0 and (Rngs.spread:random() * 2 - 1) * spray or nil, round > 1)
         end
     end
     if self.pose ~= "ready" and not self.triggerHeld and self:canFire() then
@@ -177,8 +227,8 @@ function AnimatedGun:update()
 end
 
 -- where shots come out: the barrel tip, rotated with the gun
-function AnimatedGun:muzzle()
-    local a = rad(self.angle)
+function AnimatedGun:muzzle(angle)
+    local a = rad(angle or self.angle)
     return self.x + self.muzzleDistance * cos(a), self.y + self.muzzleDistance * sin(a)
 end
 
@@ -203,7 +253,13 @@ end
 
 -- charge: 0..1, extra damage (nothing charges shots now: always 0).
 -- jitter: degrees added to this shot's angle (the gatling's spray)
-function AnimatedGun:fire(charge, jitter)
+function AnimatedGun:fire(charge, jitter, extraRound)
+    -- A vehicle burst shares one animation, report and recoil per tick.
+    if extraRound and self.gun.vehicleOnly then
+        self:spawnShot(self.burstX,self.burstY,self.angle + (jitter or 0),0)
+        return
+    end
+    self.queueUntil = nil
     -- while the trigger is held, schedule from the previous shot so the
     -- fire rate doesn't drift down to the frame rate
     local t = now()
@@ -215,6 +271,7 @@ function AnimatedGun:fire(charge, jitter)
 
     self:showPose("fire")
     local mx, my = self:muzzle()
+    if self.gun.vehicleOnly then self.burstX, self.burstY = mx, my end
     self:spawnShot(mx, my, self.angle + (jitter or 0), charge or 0)
     Sfx.gun(self.gun.sound)
     if self.kick then Effects.shake(self.kick + 2, self.kick) end
@@ -222,10 +279,25 @@ function AnimatedGun:fire(charge, jitter)
     local gun = self.gun
     if not gun.infinite and not PERKS.INFINITE_AMMO:isActive() and not Debug.infiniteAmmo then
         gun.ammo = math.max(0, gun.ammo - (gun.ammoPerShot or 1))
+        if self.onSpend then self.onSpend() end
         -- (a map weapon never runs out for good: it refills, Inventory:update)
         if gun.ammo <= 0 and self.onOutOfAmmo and not gun.maxAmmo then
             self.onOutOfAmmo()
         end
+    end
+end
+
+-- Count connected starter shots. A miss, long pause or swap starts over.
+function AnimatedGun:connect()
+    if RunClock.frame>(self.burstUntil or 0) then self.burst=0 end
+    self.burst,self.burstUntil = self.burst+1,RunClock.frame+15
+    if self.burst==3 then
+        self.beatUntil,self.turns = RunClock.frame+15,3
+        if RunClock.frame>=(self.accentUntil or 0) then
+            Music.accent(3)
+            self.accentUntil=RunClock.frame+36
+        end
+        self.burst=0
     end
 end
 
@@ -235,16 +307,24 @@ function AnimatedGun:spawnShot(x, y, angle, charge)
     local damageScale = 1 + (charge or 0) * MAX_EXTRA_DAMAGE
 
     if kind == "single" then
-        Bullet(x, y, angle, ammo)
+        if self.gun.vehicleOnly then return Bullet.vehicle(x, y, angle, ammo) end
+        local shot = Bullet(x, y, angle, ammo)
+        shot.starter = self.gun.name == "MACHINE_GUN"
+        if shot.starter and self.triggerHeld and (not self:gatling() or self.buttonPace) then shot.burstGun=self end
     elseif kind == "dual" then
         -- two barrels side by side, taking turns (one bullet a shot hitting
         -- twice as hard: half the sprites of firing both at once)
         self.barrel = -(self.barrel or 1)
         local side = self.barrel * 2
-        Bullet(x - sin(rad(angle)) * side, y + cos(rad(angle)) * side, angle, ammo)
+        local shot = Bullet(x - sin(rad(angle)) * side, y + cos(rad(angle)) * side, angle, ammo)
+        shot.pair, shot.side = self, self.barrel
     elseif kind == "spread" then
+        local middle = (ammo.pelletsPerShot+1)//2
+        local volley = {hits = {}, majority = ammo.pelletsPerShot // 2 + 1}
         for i = 1, ammo.pelletsPerShot do
-            Bullet(x, y, angle - 25 + i * 4, ammo)
+            local pellet = Bullet(x, y, angle - 25 + i * 4, ammo)
+            pellet.volley = volley
+            if i==middle then pellet.centerPellet=true end
         end
     elseif kind == "rail" then
         RailShot(x, y, angle, ammo, damageScale)
@@ -274,16 +354,25 @@ end
 -- 0 when ready to fire, otherwise percent of the reload completed (while
 -- charging: how charged it is)
 function AnimatedGun:getReloadProgress()
-    if self:gatling() then
+    if self:gatling() or self.heat > 0 then
         return self.heat * 100   -- the gatling shows its heat instead
     end
-    if self:canFire() then
-        return 0
+    if self:canFire() then return 0 end
+    -- The slower of reload and ammo regeneration determines readiness.
+    -- Boomerangs return by hand and have no timed regeneration.
+    local gun = self.gun
+    local progress = self.lastShotMS and math.min(100, (now() - self.lastShotMS) / self.reloadMS * 100) or 100
+    if gun.maxAmmo and gun.ammo < (gun.ammoPerShot or 1) then
+        if not gun.regen then return 0 end
+        return math.min(progress, 100 * gun.ammo / (gun.ammoPerShot or 1))
     end
-    return (now() - self.lastShotMS) / self.reloadMS * 100
+    return progress
 end
 
 function AnimatedGun:remove()
+    self.gun.stowedAt = RunClock.frame
+    self.gun.lastShotMS = self.lastShotMS
+    self.gun.heat, self.gun.jamLeft = self.heat, self.jamLeft
     if self.flameJet then self.flameJet:remove() end
     if self.beam then self.beam:remove() end
     AnimatedGun.super.remove(self)

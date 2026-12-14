@@ -247,6 +247,7 @@ HeliArts.DESIGNS = {"viper", "hornet", "lifter", "recon", "drone"}
 -- design: one of HeliArts.DESIGNS
 function HeliArts.imagetable(design, scale)
     scale = scale or 1
+    if not Assets.exporting then return Assets.scaledImagetable("baked/"..design, scale) end
     local key = design .. scale
     if cache[key] then return cache[key] end
     local frames = {}

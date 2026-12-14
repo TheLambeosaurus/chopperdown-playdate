@@ -22,6 +22,8 @@ function Map:init(level)
     Map.current = self   -- explosions find the map through this
     Level.current = level
     self.level = level
+    self.firePools, self.wake = nil, nil
+    self.scenery = {}
     self.parts = {}      -- sprites this level added
     self.timers = {}     -- timers this level started
 
@@ -40,13 +42,33 @@ function Map:init(level)
 
     self:setCenter(0, 0)
     self:setZIndex(Z.MAP)
-    self:setTilemap(self.tilemap)
+    -- Keep tile IDs and wall sprites for gameplay. Composite the static
+    -- terrain once instead of walking the visible cells on every scroll.
+    self.terrain = gfx.image.new(self.columns * TILE_SIZE, DISPLAY_HEIGHT, gfx.kColorClear)
+    gfx.pushContext(self.terrain)
+    self.tilemap:draw(0,0)
+    gfx.popContext()
+    self:setImage(self.terrain)
+    self:setUpdatesEnabled(false)
     self:add()
 
     self.wallIds = {}   -- tile ids that are solid
     local passable = Levels.set(level.passable)
     for _, id in ipairs(self.tiles) do
         if id ~= 0 and not passable[id] then self.wallIds[id] = true end
+    end
+    -- Only passable scenery is destructible. Cache the first solid row
+    -- for each column and the highest one for the crate broad phase.
+    self.floorY, self.highestFloor = {}, DISPLAY_HEIGHT
+    for col = 1,self.columns do
+        for row = 1,Levels.ROWS do
+            if self.wallIds[self.tiles[(row-1)*self.columns+col]] then
+                local y = (row-1)*TILE_SIZE
+                self.floorY[col] = y
+                self.highestFloor = math.min(self.highestFloor,y)
+                break
+            end
+        end
     end
     for _, wall in ipairs(gfx.sprite.addWallSprites(self.tilemap, level.passable)) do
         wall.tag = "wall"
@@ -60,6 +82,28 @@ end
 function Map:addPart(sprite)
     self.parts[#self.parts + 1] = sprite
     return sprite
+end
+
+-- Scenery tied to one stretch of terrain sleeps outside the camera.
+-- Solid objects, enemies, pickups and hazards always keep updating.
+function Map:decorate(sprite, left, right)
+    self:addPart(sprite)
+    local list = self.scenery
+    list[#list+1] = {sprite=sprite, left=left, right=right, awake=true}
+    return sprite
+end
+
+function Map:focus(camera)
+    if self.focusX and math.abs(camera-self.focusX) < 24 then return end
+    self.focusX = camera
+    local left, right = camera-64, camera+DISPLAY_WIDTH+64
+    for _, part in ipairs(self.scenery) do
+        local awake = part.left < right and part.right > left
+        if awake ~= part.awake then
+            part.awake = awake
+            part.sprite:setUpdatesEnabled(awake)
+        end
+    end
 end
 
 -- removes the level and everything it added (for a level swap)
@@ -105,6 +149,7 @@ function Map:addPalms(list)
         palm:setCenter(footX / w, (h + reach + 6) / tall)
         palm:setZIndex(Z.PALMS)
         palm:moveTo(x, self:groundY(x))
+        palm:setUpdatesEnabled(false)
         palm:add()
         self:addPart(palm)
     end
@@ -112,33 +157,27 @@ end
 
 -- a shallow pool you wade through: water in front of you, ground under it
 function Map:addPool(x1, x2, surfaceY)
-    self.pool = self:addPart(Water(x1, x2, surfaceY, true))
+    self.pool = self:decorate(Water(x1, x2, surfaceY, true), x1,x2)
 end
 
 -- a waterfall pouring from (x, top) down to `bottom`, in front of
 -- everything: walk behind it and you're hidden in the spray
 function Map:addCascade(x, top, bottom)
-    self.cascade = self:addPart(Cascade(x, top, bottom))
+    self.cascade = self:decorate(Cascade(x, top, bottom), x,x+40)
 end
 
 -- water between x1 and x2 below surfaceY, with a couple of sharks
 function Map:addRiver(x1, x2, surfaceY)
-    self.water = self:addPart(Water(x1, x2, surfaceY))
+    self.water = self:decorate(Water(x1, x2, surfaceY), x1,x2)
     self.sharks = {}
     for i = 1, 2 do
-        self.sharks[i] = self:addPart(Shark(self.water))
+        self.sharks[i] = self:decorate(Shark(self.water), x1-70,x2+70)
     end
 end
 
 -- the top of the ground (first wall tile from the top) in the column at x
 function Map:groundY(x)
-    local walls = self.wallIds
-    local col = math.floor(x / TILE_SIZE) + 1
-    for row = 1, Levels.ROWS do
-        local id = self.tiles[(row - 1) * self.columns + col]
-        if id ~= 0 and walls[id] then return (row - 1) * TILE_SIZE end
-    end
-    return DISPLAY_HEIGHT
+    return self.floorY[math.floor(x / TILE_SIZE) + 1] or DISPLAY_HEIGHT
 end
 
 -- snowdrifts at these x positions, sitting on the ground
@@ -162,7 +201,7 @@ function Map:addEmbers(pits, lavaY, ventXs, perches, rocks)
     end
     self.ravens = {}
     for i = 1, 3 do self.ravens[i] = self:addPart(Raven(perches)) end
-    for _, r in ipairs(rocks) do self:addPart(Salamander(r[1], r[2], self)) end
+    for _, r in ipairs(rocks) do self:decorate(Salamander(r[1], r[2], self), r[1],r[2]) end
 end
 
 -- The Bayou: murky pools ({x1, x2, surfaceY, floorY} each), lily pads on
@@ -181,8 +220,8 @@ function Map:addBayou(spec)
     self.gators = {}
     for _, i in ipairs(spec.gators or {}) do self.gators[#self.gators + 1] = self:addPart(Gator(self.pools[i])) end
     if spec.heron then self.heron = self:addPart(Heron(spec.heron)) end
-    for _, d in ipairs(spec.dragonflies or {}) do self:addPart(Dragonfly(d[1], d[2])) end
-    for _, f in ipairs(spec.frogs or {}) do self:addPart(Frog(f[1], f[2], f[3])) end
+    for _, d in ipairs(spec.dragonflies or {}) do self:decorate(Dragonfly(d[1], d[2]), d[1]-55,d[1]+55) end
+    for _, f in ipairs(spec.frogs or {}) do self:decorate(Frog(f[1], f[2], f[3]), math.min(f[1],f[3]), math.max(f[1],f[3])) end
 end
 
 -- Cloud Isles: clouds ({x, topY, w, drift} each), the wind and a windsock
@@ -201,8 +240,8 @@ end
 -- the moon: moon rabbits and rovers on these stretches ({x1, x2}), the cow
 -- jumping over the moon, and the dish running away with the spoon
 function Map:addMoon(spec)
-    for _, r in ipairs(spec.rabbits or {}) do self:addPart(MoonRabbit(r[1], r[2], self)) end
-    for _, r in ipairs(spec.rovers or {}) do self:addPart(Rover(r[1], r[2], self)) end
+    for _, r in ipairs(spec.rabbits or {}) do self:decorate(MoonRabbit(r[1], r[2], self), r[1],r[2]) end
+    for _, r in ipairs(spec.rovers or {}) do self:decorate(Rover(r[1], r[2], self), r[1],r[2]) end
     self.cow = self:addPart(CowJump())
     self.dish = self:addPart(DishAndSpoon(self))
 end
@@ -228,7 +267,7 @@ function Map:addReefLife(ventXs)
     self.reefSharks = {self:addPart(ReefShark()), self:addPart(ReefShark())}
     self.vents = {}
     for _, x in ipairs(ventXs) do
-        self.vents[#self.vents + 1] = self:addPart(BubbleVent(x, self:groundY(x)))
+        self.vents[#self.vents + 1] = self:decorate(BubbleVent(x, self:groundY(x)), x,x)
     end
 end
 
@@ -247,11 +286,14 @@ function Map:blast(x, y, radius)
             if (cx - x) ^ 2 + (cy - y) ^ 2 <= radius * radius and self.level.destructible[self.tiles[index]] then
                 self.tiles[index] = 0   -- empty: the background shows through
                 self.tilemap:setTileAtPosition(col, row, 0)
+                if destroyed == 0 then gfx.pushContext(self.terrain) end
+                gfx.setColor(gfx.kColorClear)
+                gfx.fillRect((col-1)*TILE_SIZE,(row-1)*TILE_SIZE,TILE_SIZE,TILE_SIZE)
                 destroyed += 1
             end
         end
     end
-    if destroyed > 0 then self:markDirty() end
+    if destroyed > 0 then gfx.popContext() self:markDirty() end
     for _, d in ipairs(self.drifts or {}) do
         if not d.scattered and math.abs(d.x - x) < radius + 20 and math.abs(d.y - y) < radius + 10 then
             d.scattered = true

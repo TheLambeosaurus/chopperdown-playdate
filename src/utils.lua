@@ -6,7 +6,7 @@ DEBUG = false
 -- The debug panel in the system menu (it takes the "restart" slot: the
 -- menu only fits three items; restart is in the panel instead). Set false
 -- for a release build to get "restart" back.
-DEBUG_PANEL = true
+DEBUG_PANEL = false
 
 -- Only prints when DEBUG is on. Pass extra args instead of concatenating
 -- so the string isn't built when logging is off.
@@ -46,7 +46,7 @@ end
 
 -- Loading images from disk is slow on device, so every image and
 -- imagetable is loaded once and shared.
-Assets = {}
+Assets = {exporting = false}
 local imageCache = {}
 local imagetableCache = {}
 

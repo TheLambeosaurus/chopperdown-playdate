@@ -1,4 +1,4 @@
--- Tests for src/music/song.lua: the creatures' arrangement of Hava Nagila.
+-- Tests for the shared timing and eleven-part arrangement.
 --   lua tests/unit/song_test.lua   (from the repo root)
 
 ---@diagnostic disable-next-line: undefined-global -- desktop Lua
@@ -8,24 +8,16 @@ local T = require("support")
 
 T.load("music/song.lua")
 
--- every bar adds up to a full 4/4 bar
-for name, bar in pairs(Song.BAR_NOTES) do
-    local steps = 0
-    for i = 2, #bar, 2 do steps = steps + bar[i] end
-    T.eq(steps, Song.BAR, "bar " .. name .. " is a full bar")
-end
-T.eq(#Song.BAR_NAMES, 24, "24 bars: A A' B B' C")
-T.eq(Song.LENGTH, 24 * Song.BAR, "song length")
-
--- the opening: "Ha-va na-gi-la" = E E G# F E, then the same a third up, then A
-local melody = Song.melody()
-local opening = {}
-for i = 1, 5 do opening[i] = melody[i].note end
-T.eq(table.concat(opening, " "), "64 64 68 65 64", "Ha-va na-gi-la: E E G# F E")
-T.eq(melody[6].note, 68, "second hava nagila starts on G#")
-T.eq(melody[11].note, 69, "third starts on A")
-T.eq(melody[#melody].note, 69, "ends on A")
-T.eq(melody[#melody].step + melody[#melody].length, Song.LENGTH, "last note ends the song")
+-- A synthetic timing fixture with a rest and a chord change.
+local triad, dominant = {0,4,7}, {7,11,2}
+local form = {{"one",triad,dominant},{"two",dominant,triad}}
+local melody = Song.melodyOf(form, {
+    one={64,24,false,24,67,48}, two={71,48,72,48}
+})
+T.eq(#melody,4,"skip rests")
+T.eq(melody[2].step,48,"rest advances time")
+T.eq(melody[3].step,Song.BAR,"second bar begins on time")
+T.eq(melody[4].step+melody[4].length,2*Song.BAR,"last note ends the phrase")
 
 -- the band: eleven players, eleven instruments, Bigfoot on pan flute first,
 -- and the full melody comes last
@@ -40,12 +32,12 @@ for _, p in ipairs(Song.PARTS) do
     seen[p.instrument], seen[p.creature] = true, true
 end
 
-local parts = Song.build()
+local parts = Song.arrange(melody,form)
 T.eq(#parts, 11, "a part for each")
 for i, part in ipairs(parts) do
     T.check(#part.notes > 0, part.instrument .. " has notes")
     for _, n in ipairs(part.notes) do
-        if n[1] < 0 or n[1] >= Song.LENGTH or n[3] <= 0 or n[2] < 28 or n[2] > 108 or n[4] <= 0 or n[4] > 1 then
+        if n[1] < 0 or n[1] >= #form * Song.BAR or n[3] <= 0 or n[2] < 28 or n[2] > 108 or n[4] <= 0 or n[4] > 1 then
             T.check(false, ("%s: bad note step %s note %s length %s vel %s"):format(part.instrument, n[1], n[2], n[3], n[4]))
             break
         end
@@ -54,7 +46,7 @@ end
 -- the recorder is the melody an octave up; the pan flute only hints at it
 T.eq(#parts[11].notes, #melody, "recorder plays every melody note")
 T.eq(parts[11].notes[1][2], 64 + 12, "an octave up")
-T.check(#parts[1].notes <= 24, "pan flute: one note a bar at most")
+T.check(#parts[1].notes <= #form, "pan flute: one note a bar at most")
 -- the shawm's harmony stays under the melody and in the chord
 local melodyAt = {}
 for _, n in ipairs(melody) do melodyAt[n.step] = n.note end

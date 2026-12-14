@@ -18,6 +18,7 @@ function Toucan:init(x, y, flySpeed)
 
     self.tag = "toucan"
     self.flySpeed = flySpeed
+    self.flap = 0
 
     self:addState("fly", 1, 4, {loop = true})
     self:addState("squawk", nil, nil, {tickStep = 2, frames = {7,8,9,9,9,9,8,7}, loop = false})
@@ -36,8 +37,15 @@ function Toucan:update()
             self:remove()
             return
         end
+        -- Flying birds have a four-frame loop without events.
+        self.flap = (self.flap + 1) % 8
+        if self.flap % 2 == 0 and self.x >= -gfx.getDrawOffset() - 32 then
+            self:setImage(self.imagetable[1 + self.flap // 2])
+        end
+    elseif self._enabled then
+        self:updateAnimation()
+        if not self._enabled then self:setUpdatesEnabled(false) end
     end
-    self:updateAnimation()
 end
 
 -- plays a random fidget animation every few seconds
@@ -46,6 +54,7 @@ function Toucan:startIdling()
     return playdate.timer.keyRepeatTimerWithDelay(0, IDLE_INTERVAL_MS, function()
         -- each animation is one-shot, so it has finished (state cleared)
         -- long before the next one starts
+        self:setUpdatesEnabled(true)
         self:changeState(IDLE_ANIMATIONS[rand(#IDLE_ANIMATIONS)], true)
     end)
 end

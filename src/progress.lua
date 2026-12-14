@@ -19,6 +19,8 @@ function Progress.merge(stats, run)
     for _, k in ipairs({"kills", "harpoonKills", "airborneKills", "bossKills", "soldiers"}) do
         out[k] = (out[k] or 0) + (run[k] or 0)
     end
+    if run.loop then out.loop = true end
+    if run.reef then out.reef = true end
     out.bestWave = math.max(out.bestWave or 1, run.wave or 1)
     out.bestScore = math.max(out.bestScore or 0, run.score or 0)
     out.runs = (out.runs or 0) + 1

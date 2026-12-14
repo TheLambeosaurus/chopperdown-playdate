@@ -601,7 +601,7 @@ Levels.jungle = {
     pits = {{270, 430}, {2480, 2600}},        -- no ground under the bridge and the log
     bridge = {290, 440},                      -- crates sometimes land up here
     background = "jungle",
-    songs = {"hava nagila", "tico tico", "sumer", "day o", "hidden past", "elephant", "agincourt"},
+    songs = {"tico tico", "sumer", "day o", "hidden past", "elephant", "agincourt"},
     tileIds = {RAIL = RAIL, DECK = DECK, MOSS = MOSS, FERN = FERN},
     setup = function(map)
         map:spawnToucans()

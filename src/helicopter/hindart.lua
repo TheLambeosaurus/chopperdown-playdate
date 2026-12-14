@@ -131,6 +131,7 @@ local cache = {}
 -- frames 1-12 as the helicopter's; 13-24 the same with the pods lit
 function HindArt.imagetable(scale)
     scale = scale or 1
+    if not Assets.exporting then return Assets.scaledImagetable("baked/hind", scale) end
     if cache[scale] then return cache[scale] end
     local frames = {}
     for set = 0, 1 do

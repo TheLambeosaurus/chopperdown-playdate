@@ -40,7 +40,9 @@ function Damage.near(x, y, r, list)
     local found = querySprites(x - r, y - r, r * 2, r * 2)
     for i = 1, #found do
         local s = found[i]
-        if Damage.TARGETS[s.tag] then
+        local obj = s --[[@as any]]
+        if Damage.TARGETS[s.tag] and obj.phase ~= "crash" and not obj.exploded and not obj.shielded
+            and not obj.dead and (obj.health or 1) > 0 then
             local cx, cy = Damage.center(s)
             local d = sqrt((cx - x) ^ 2 + (cy - y) ^ 2)
             if d <= r then
@@ -57,13 +59,27 @@ end
 -- A blast: everything within radius takes damage, less towards the edge
 -- (full at the middle, half at the rim). `except`: one already hit
 -- directly. (The new weapon balance: Settings "weaponBalance".)
-function Damage.area(x, y, radius, amount, except)
+function Damage.area(x, y, radius, amount, except, rocket)
+    local hits, finishes, contact, finish = 0, 0, nil, nil
     for _, s in ipairs(Damage.near(x, y, radius)) do
         if s ~= except then
             local falloff = 1 - 0.5 * (Damage.distance[s] / radius)
-            Damage.hit(s, amount * falloff)
+            if Damage.hit(s, amount * falloff, {kind="splash"}) and s.tag ~= "prop" then
+                hits += 1
+                if rocket then Duets.splash(s) end
+                contact = s
+                if Damage.finished(s) then
+                    finishes += 1
+                    finish = s
+                end
+            end
         end
     end
+    return hits, finishes, contact, finish
+end
+
+function Damage.finished(s)
+    return s and s.tag ~= "prop" and (s.dead or s.phase == "crash" or (s.health or 1) <= 0)
 end
 
 -- ------------------------------------------------------------- burning
@@ -74,8 +90,9 @@ local BURN_DAMAGE <const> = 3    -- each one (9 a second)
 local burning = {}   -- target -> frames left
 
 -- sets target burning for `frames` (or longer, if it's burning already)
-function Damage.burn(target, frames)
+function Damage.burn(target, frames, map)
     if not Damage.TARGETS[target.tag] then return end
+    target.burnMap = map
     burning[target] = math.max(burning[target] or 0, frames)
 end
 

@@ -22,6 +22,102 @@ local floor <const>, rand <const>, pi <const> = math.floor, math.random, math.pi
 
 MapWeapons = {}
 
+-- A single live trail per map, independent of the bubble particle budget.
+class("WakeRing").extends(gfx.sprite)
+function WakeRing:init(x, y, trail, floe)
+    WakeRing.super.init(self)
+    self.trail, self.floe = trail, floe
+    self.clearsOnLevelChange = true
+    self:setSize(22,22)
+    self:moveTo(x,y)
+    self:setZIndex(Z.PROJECTILE)
+    self:add()
+end
+
+function WakeRing:draw()
+    gfx.setColor(gfx.kColorBlack)
+    gfx.setLineWidth(4)
+    gfx.drawCircleAtPoint(11,11,8)
+    gfx.setLineWidth(2)
+    gfx.setColor(gfx.kColorWhite)
+    gfx.drawCircleAtPoint(11,11,8)
+    if self.floe then
+        gfx.setColor(gfx.kColorBlack)
+        gfx.fillCircleAtPoint(11,11,7)
+        gfx.setColor(gfx.kColorWhite)
+        gfx.drawLine(7,14,11,7)
+        gfx.drawLine(11,7,15,14)
+        gfx.drawLine(9,12,13,12)
+    end
+end
+
+function WakeRing:update()
+    local trail, p = self.trail, Player.current
+    if RunClock.frame > trail.expires or trail ~= Map.current.wake then self:remove() return end
+    if self.floe then
+        self:moveTo(self.x,max(58,self.y-0.19))
+        if p and not p.vehicle and abs(self.x-p.x)<25 and abs(self.y-p.y+13)<30
+            and playdate.buttonJustPressed(playdate.kButtonA) then
+            p.vy, p.onGround = -350,false
+            BeatMark(self.x,self.y,"double",14)
+            Mastery.earn("floe")
+            self.floe,trail.floe = false,false
+            self:moveTo(p.x,p.y-13)
+        else return end
+    end
+    if p and not p.vehicle and abs(self.x-p.x) < 16 and abs(self.y-p.y+13) < 20 then
+        trail.count += 1
+        self:remove()
+        Music.cue(330 + trail.count * 110)
+        BeatMark(self.x,self.y,"star",10)
+        if trail.count == 3 then Mastery.earn("wake") end
+    end
+end
+
+function MapWeapons.wake(x, y, floe)
+    local map = Map.current
+    if not floe and map.wake and map.wake.count < 3 and map.wake.expires >= RunClock.frame then return end
+    map.wake = {floe=floe,count=0, expires=RunClock.frame+180}
+    local dx = x < Player.current.x and 1 or -1
+    x = clamp(x,110,WORLD_MAX_X-110)
+    for i=0,2 do
+        WakeRing(x+i*46*dx,clamp(y+26+i*15+(floe and i==0 and 35 or 0),65,180),map.wake,floe and i==0)
+    end
+end
+
+local function neighbor(s)
+    local close, range = nil, 310
+    for _, gas in ipairs(Map.current.gas or {}) do
+        local d = abs(gas.x - s.x)
+        if gas ~= s and gas.state == "fat" and d < range then close, range = gas, d end
+    end
+    if close then close:hit() end
+end
+
+function MapWeapons.ember(shot, x, y)
+    if shot.spent then return end
+    local map = Map.current
+    if not shot.ember then
+        for pool in pairs(map.firePools or {}) do
+            if abs(x-pool.x) <= pool.w/2+6 and abs(y-pool.groundY+16) <= 32 then
+                shot.ember = true
+                break
+            end
+        end
+    end
+    if not shot.ember then return end
+    if shot.age % 3 == 0 then BeatMark(x,y,"star",5) end
+    for _, gas in ipairs(map.gas) do
+        if gas.state == "fat" and abs(x-gas.x) < 21 and abs(y-gas.y+14) < 26 then
+            shot.spent = true
+            gas:hit()
+            neighbor(gas)
+            Mastery.earn("skip")
+            return
+        end
+    end
+end
+
 local BOOMERANG_SPINS_ALL <const>, TORPEDO_HEADINGS_ALL <const>, JUG_SPINS_ALL <const> = 8, 24, 8
 
 -- copies of an image turned to `n` headings round the circle (rotating is
@@ -42,6 +138,7 @@ function MapWeapons.prepare()
     turned("BOOMERANG", BOOMERANG_SPINS_ALL)
     turned("TORPEDO", TORPEDO_HEADINGS_ALL)
     turned("MORTAR", JUG_SPINS_ALL)
+    FirePool.prepare()
 end
 
 local function headingIndex(angle, n)
@@ -62,6 +159,25 @@ local BOOMERANG_LIFE <const> = 200   -- frames: then it's back in your hand rega
 
 class("Boomerang").extends(gfx.sprite)
 
+-- Shared bitmap cues also clip cleanly at both edges of the display.
+local function directionImage(returning)
+    local img = gfx.image.new(16,10,gfx.kColorClear)
+    gfx.pushContext(img)
+        local dx = returning and -1 or 1
+        for width = 3, 1, -2 do
+            gfx.setColor(width == 3 and gfx.kColorWhite or gfx.kColorBlack)
+            gfx.setLineWidth(width)
+            for i = 0, returning and 1 or 0 do
+                local cx = 6 + i * 6
+                gfx.drawLine(cx-dx*2,2,cx+dx,5)
+                gfx.drawLine(cx+dx,5,cx-dx*2,8)
+            end
+        end
+    gfx.popContext()
+    return img
+end
+local outArrow, backArrow = directionImage(false), directionImage(true)
+
 -- entry: the inventory's gun (its ammo: boomerangs in hand)
 function Boomerang:init(entry, x, y, angle, ammo, targetDistance)
     Boomerang.super.init(self)
@@ -74,24 +190,67 @@ function Boomerang:init(entry, x, y, angle, ammo, targetDistance)
     self.reach = clamp(targetDistance or ammo.reach[2], ammo.reach[1], ammo.reach[2])
     self.outFrames = math.ceil(self.reach / ammo.speed * 1.3)
     self.age = 0
+    self.cx,self.cy = 0,0
+    self.thrown = RunClock.frame
+    local p = Player.current
+    if p then
+        p.arcs = p.arcs or {}
+        p.arcs[self] = true
+    end
     self.returning = false
+    self.direction = gfx.sprite.new(outArrow)
+    self.direction:setUpdatesEnabled(false)
+    self.direction:setZIndex(Z.PROJECTILE + 1)
+    if self.returning and self.mark then Duets.tow(self,x,y) end
+    self.direction:moveTo(x,y-10)
+    self.direction:add()
     self.hitOut, self.hitBack = {}, {}
     self:moveTo(x, y)
     self:add()
+end
+
+-- Project onto the unobstructed beam segment. Preview is read-only.
+function MapWeapons.crossing(x,y,x2,y2,commit)
+    local p = Player.current
+    if not p or not p.arcs then return end
+    local dx,dy = x2-x,y2-y
+    local length2 = dx*dx+dy*dy
+    if length2<1 then return end
+    for arc in pairs(p.arcs) do
+        if arc.returning and not arc.looped then
+            local t = ((arc.x-x)*dx+(arc.y-y)*dy)/length2
+            local cx,cy = x+t*dx,y+t*dy
+            if t>0 and t<=1 and (cx-arc.x)^2+(cy-arc.y)^2<=14^2 then
+                if commit then
+                    arc.looped,arc.orbit,arc.cx,arc.cy = true,0,cx,cy
+                    Mastery.earn("strings")
+                end
+                return cx,cy
+            end
+        end
+    end
 end
 
 function Boomerang:update()
     self.age += 1
     self:setImage(self.images[self.age % BOOMERANG_SPINS + 1])
     local x, y
-    if not self.returning then
+    if self.orbit then
+        self.orbit += 1
+        local a = self.orbit*pi/9
+        x,y = self.cx+17*sin(a),self.cy-17*cos(a)
+        if self.orbit==18 then self.orbit=nil end
+    elseif not self.returning then
         -- out along the aim, easing to a stop, bowing out to one side
         local p = self.age / self.outFrames
         local along = self.reach * sin(p * pi / 2)
         local bow = 34 * sin(p * pi)
         x = self.startX + self.dirX * along - self.dirY * bow
         y = self.startY + self.dirY * along + self.dirX * bow
-        if p >= 1 then self.returning = true end
+        if p >= 1 then
+            self.returning = true
+            self.direction:setImage(backArrow)
+        end
     else
         -- back to your hand, speeding up
         local px, py = playerPoint()
@@ -103,8 +262,15 @@ function Boomerang:update()
             return
         end
         local speed = min(self.ammo.speed + (self.age - self.outFrames) * 0.15, 12)
+        if Debug.game.slowReturn then speed = speed * 0.75 end
         x, y = self.x + dx / d * speed, self.y + dy / d * speed
     end
+    if self.returning and self.age % 2 == 0 and not Save.get("reduceShake") and not playdate.getReduceFlashing() then
+        BeatMark(self.x, self.y, "dash", 5, (x-self.x)*0.4, (y-self.y)*0.4)
+    end
+    if self.returning and Map.current.gas and Map.current.firePools then MapWeapons.ember(self,x,y) end
+    if self.returning and self.mark then Duets.tow(self,x,y) end
+    self.direction:moveTo(x,y-10)
     self:moveTo(x, y)
     if self.age % 2 == 0 then
         -- hits each enemy once going out and once coming back
@@ -114,13 +280,42 @@ function Boomerang:update()
             local s = found[i]
             if Damage.TARGETS[s.tag] and not hit[s] then
                 hit[s] = true
-                if Damage.hit(s, self.ammo.damage) then Effects.impact(x, y) end
+                local extra = self.returning and {kind="return", thrown=self.thrown} or nil
+                if Damage.hit(s, self.ammo.damage, extra) then
+                    Effects.impact(x, y)
+                    if s.tag ~= "prop" then
+                        if s==Debug.game.replyTarget and Mastery.replyReady(Debug.game) then
+                            self.mark=s
+                            BeatMark(x,y,"double",11)
+                        end
+                        if not self.returning then self.first = self.first or s
+                        elseif self.first and self.first ~= s and not self.hitOut[s] and not self.crossed then
+                            self.crossed = true
+                            Mastery.earn("BOOMERANG",nil,s)
+                            if Level.current == Levels.snow and (Player.current.skidUntil or -1) >= RunClock.frame then
+                                Mastery.earn("skate")
+                            end
+                        end
+                    end
+                end
             end
         end
     end
 end
 
 function Boomerang:catch()
+    local p = Player.current
+    if p and p.arcs then p.arcs[self]=nil end
+    if p and p.tether and not p.tether.swung and not p.vehicle and p.jumping and not p.onGround
+        and abs(p.vy)<65 and (self.x-p.x)^2+(self.y-p.y+15)^2<35^2 then
+        local dir = (playdate.buttonIsPressed(playdate.kButtonRight) and 1 or 0)
+            - (playdate.buttonIsPressed(playdate.kButtonLeft) and 1 or 0)
+        if dir~=0 then
+            p.tether.swung,p.vx,p.dashLeft = true,dir*225,5
+            Mastery.earn("pendulum")
+        end
+    end
+    self.direction:remove()
     local e = self.entry
     e.ammo = min(e.ammo + 1, e.maxAmmo)
     self:remove()
@@ -136,7 +331,13 @@ class("HomingTorpedo").extends(gfx.sprite)
 function HomingTorpedo:init(x, y, angle, ammo)
     HomingTorpedo.super.init(self)
     self.ammo = ammo
-    self.heading = angle
+    local target = Debug.game and Debug.game.aimTarget
+    if target and target.isBoat and (target.chilledLeft or 0)>0 then
+        -- Ice banks the launch away from the direct line. The normal
+        -- steering and actual curved contact still decide the result.
+        angle = angle + (target:centerX()>x and 42 or -42)
+    end
+    self.heading, self.initialHeading = angle, angle
     self.speed = ammo.startSpeed
     self.age = 0
     self.images = turned("TORPEDO", TORPEDO_HEADINGS)
@@ -171,20 +372,27 @@ function HomingTorpedo:update()
         local d = (want - self.heading + 540) % 360 - 180
         self.heading += clamp(d, -ammo.turn, ammo.turn)
     end
+    local curved = abs(self.heading - self.initialHeading) >= 35
     local a = rad(self.heading)
     local x, y = self.x + cos(a) * self.speed, self.y + sin(a) * self.speed
     self:moveTo(x, y)
     self:show()
     if self.age % 3 == 0 then
         local bx, by = x - cos(a) * 12, y - sin(a) * 12
-        if Level.current and Level.current.boats then Effects.bubble(bx, by, 1) else Effects.smoke(bx, by, 1, 3) end
+        if Level.current and Level.current.boats then Effects.bubble(bx, by, curved and 3 or 1) else Effects.smoke(bx, by, 1, 3) end
     end
     local found = querySprites(x - 5, y - 5, 10, 10)
     for i = 1, #found do
         local s = found[i]
         if Damage.TARGETS[s.tag] then
             local amount = ammo.damage * ((s --[[@as any]]).isBoat and ammo.boatDamage or 1)
-            Damage.hit(s, amount)
+            local chilled = ((s --[[@as any]]).chilledLeft or 0)>0
+            if Damage.hit(s, amount) and curved and s == t and (s --[[@as any]]).isBoat then
+                -- Bubble takes a radius (1..3), and enforces the reef's sprite cap.
+                for i=-2,2 do Effects.bubble(x+i*4,y-abs(i)*2,3-abs(i)) end
+                Mastery.earn("TORPEDO",nil,s)
+                if Level.current.boats then MapWeapons.wake(x,y,chilled) end
+            end
             self:burst(s)
             return
         elseif s.tag == "wall" or s.tag == "boss" then
@@ -220,20 +428,38 @@ function FlameJet:init(gun)
 end
 
 -- each tick of the trigger: refresh it and burn what's in the cone
+local function curl(angle)
+    local p = Player.current
+    if not p or (p.liftUntil or -1) < RunClock.frame then return angle, false end
+    return angle + clamp((270 - angle + 540) % 360 - 180, -12, 12), true
+end
+
+local function inCone(s, x, y, angle, ammo)
+    local cx, cy = Damage.center(s)
+    local diff = (deg(atan(cy-y, cx-x)) - angle + 540) % 360 - 180
+    return abs(diff) <= ammo.cone + (Damage.distance[s] < 40 and 20 or 0)
+end
+
 function FlameJet:tick(x, y, angle, ammo)
     self.life = FLAME_LIFE
     self.ammo = ammo
     self:place()
+    self.lit = false
+    local aim, rising = curl(angle)
     local list = Damage.near(x, y, ammo.range, self.targets)
     for _, s in ipairs(list) do
-        local cx, cy = Damage.center(s)
-        local diff = (deg(atan(cy - y, cx - x)) - angle + 540) % 360 - 180
-        -- (the near edge of something big can be in the cone though its
-        -- middle isn't: allow a little more close up)
-        local slack = Damage.distance[s] < 40 and 20 or 0
-        if abs(diff) <= ammo.cone + slack then
-            Damage.hit(s, ammo.damage, {kind = "flame"})
-            Damage.burn(s, ammo.burnFrames)
+        local frozen = (s.chilledLeft or 0) > 0
+        if inCone(s, x, y, aim, ammo) and Damage.hit(s, ammo.damage, {kind = "flame"}) then
+            self.lit = true
+            if rising then
+                Mastery.earn("FLAMER",nil,s)
+                local p = Player.current
+                if frozen and p and p.liftX and Level.current == Levels.embers and abs(s:centerX()-p.liftX) < 90 then
+                    p.steamUntil = RunClock.frame + 45
+                    Mastery.earn("steam")
+                end
+            end
+            Damage.burn(s, ammo.burnFrames, "embers")
         end
     end
 end
@@ -242,7 +468,7 @@ end
 function FlameJet:place()
     local gun = self.gun
     local x, y = gun:muzzle()
-    self.ox, self.oy, self.angle = x, y, gun.angle
+    self.ox, self.oy, self.angle, self.rising = x, y, curl(gun.angle)
     local r = (self.ammo and self.ammo.range or 100) + 8
     self:moveTo(x - r, y - r)
     self:setSize(r * 2, r * 2)
@@ -257,6 +483,25 @@ function FlameJet:update()
     self.life -= 1
     if not self:isVisible() then self:setVisible(true) end
     self:place()
+end
+
+-- The same seven expanding rings repeat on a three-tick cycle.
+-- Keep the core moving independently so the flame still flickers.
+local rings = {}
+local function flameRing(i, phase, f, radius)
+    local key = phase * 7 + i
+    local ring = rings[key]
+    if not ring then
+        ring = gfx.image.new(40, 40, gfx.kColorClear)
+        gfx.pushContext(ring)
+        gfx.setColor(gfx.kColorWhite)
+        gfx.fillCircleAtPoint(20, 20, radius + 1)
+        ditherBlack(0.85 - f * 0.55, gfx.image.kDitherTypeBayer4x4)
+        gfx.fillCircleAtPoint(20, 20, radius)
+        gfx.popContext()
+        rings[key] = ring
+    end
+    return ring
 end
 
 function FlameJet:draw()
@@ -274,15 +519,18 @@ function FlameJet:draw()
         local wob = sin(t * 1.7 + i * 2.1) * spread * 0.6
         local px, py = cx + cos(a + wob) * dist, cy + sin(a + wob) * dist
         local size = 3 + f * 13
-        gfx.setColor(gfx.kColorWhite)
-        gfx.fillCircleAtPoint(px, py, size + 1)
-        gfx.setColor(gfx.kColorBlack)
-        ditherBlack(0.85 - f * 0.55, gfx.image.kDitherTypeBayer4x4)
-        gfx.fillCircleAtPoint(px, py, size)
+        flameRing(i, t % 3, f, size):draw(px - 20, py - 20)
         gfx.setColor(gfx.kColorWhite)
         gfx.fillCircleAtPoint(px + rand(-1, 1), py + rand(-1, 1), size * 0.35)   -- the hot core
     end
     gfx.setColor(gfx.kColorBlack)
+    local tx, ty = r + cos(a)*ammo.range, r + sin(a)*ammo.range
+    if self.lit then
+        gfx.fillCircleAtPoint(tx,ty,6)
+        gfx.setColor(gfx.kColorWhite)
+        gfx.fillCircleAtPoint(tx,ty,4)
+    end
+    if self.rising then gfx.drawArc(tx,ty,7,10,290) end
 end
 
 -- --------------------------------------------------------------- mortar
@@ -341,48 +589,24 @@ class("FirePool").extends(gfx.sprite)
 
 local POOL_H <const> = 16
 
-function FirePool:init(x, groundY, ammo)
-    FirePool.super.init(self)
-    self.ammo = ammo
-    self.life = ammo.poolFrames
-    self.w = ammo.poolWidth
-    self.groundY = groundY
-    self:setSize(self.w, POOL_H)
-    self:setCenter(0.5, 1)
-    self:setZIndex(Z.PROJECTILE - 1)
-    self:moveTo(x, groundY)
-    self:add()
-end
-
-function FirePool:update()
-    self.life -= 1
-    if self.life <= 0 then
-        self:remove()
-        return
-    end
-    if self.life % 3 == 0 then self:markDirty() end   -- (flickers)
-    if self.life % 10 == 0 then
-        local found = querySprites(self.x - self.w / 2, self.groundY - 34, self.w, 34)
-        for i = 1, #found do
-            local s = found[i]
-            local tag = s.tag
-            if tag == "soldier" or tag == "jeep" or tag == "gunner" or tag == "prop" then
-                Damage.hit(s, 4, {kind = "flame"})
-                Damage.burn(s, self.ammo.burnFrames)
-            end
-        end
-    end
-end
-
-function FirePool:draw()
-    local w = self.w
-    local fade = min(1, self.life / 30)
+-- Draw the flames inside their own bitmap. Direct triangle draws at the
+-- edge of the screen can give the LCD an inverted update rectangle.
+local poolImages = {}
+local function poolImage(w, life)
+    local frames = poolImages[w]
+    if not frames then frames = {} poolImages[w] = frames end
+    local t = life >= 30 and (30 + (life - 30) % 9) or life
+    if frames[t] then return frames[t] end
+    local img = gfx.image.new(w, POOL_H, gfx.kColorClear)
+    local fade = min(1, t / 30)
+    gfx.pushContext(img)
     -- the puddle
     gfx.setColor(gfx.kColorBlack)
     ditherBlack(0.5)
     gfx.fillEllipseInRect(0, POOL_H - 4, w, 4)
+    gfx.setColor(gfx.kColorBlack)
+    gfx.drawEllipseInRect(1, POOL_H - 6, w - 2, 6)
     -- tongues of flame along it
-    local t = self.life
     for i = 0, 5 do
         local fx = 4 + i * (w - 8) / 5
         local h = (5 + ((t * 7 + i * 13) % 9)) * fade
@@ -393,6 +617,55 @@ function FirePool:draw()
         gfx.fillTriangle(fx - 3, POOL_H - 2, fx + 3, POOL_H - 2, fx + (i % 2 == 0 and 1 or -1), POOL_H - 2 - h)
     end
     gfx.setColor(gfx.kColorBlack)
+    gfx.popContext()
+    frames[t] = img
+    return img
+end
+
+function FirePool.prepare()
+    for t = 1, 38 do poolImage(AMMO_TYPE.MORTAR.poolWidth, t) end
+end
+
+function FirePool:init(x, groundY, ammo)
+    FirePool.super.init(self)
+    self.ammo = ammo
+    self.life = ammo.poolFrames
+    self.clearsOnLevelChange = true
+    Map.current.firePools = Map.current.firePools or {}
+    Map.current.firePools[self] = true
+    self.w = ammo.poolWidth
+    self.groundY = groundY
+    self:setImage(poolImage(self.w, self.life))
+    self:setCenter(0.5, 1)
+    self:setZIndex(Z.PROJECTILE - 1)
+    self:moveTo(x, groundY)
+    self:add()
+end
+
+function FirePool:update()
+    self.life -= 1
+    if self.life <= 0 then
+        Map.current.firePools[self] = nil
+        self:remove()
+        return
+    end
+    self:setImage(poolImage(self.w, self.life))
+    if self.life % 10 == 0 then
+        local found = querySprites(self.x - self.w / 2, self.groundY - 34, self.w, 34)
+        for i = 1, #found do
+            local s = found[i]
+            local tag = s.tag
+            if tag == "prop" and (s --[[@as any]]).state == "fat" and not self.popped then
+                self.popped = true
+                Damage.hit(s, 4, {kind = "pool"})
+                Mastery.earn("MORTAR")
+                neighbor(s)
+            elseif tag == "soldier" or tag == "jeep" or tag == "gunner" then
+                Damage.hit(s, 4, {kind = "pool"})
+                Damage.burn(s, self.ammo.burnFrames, "swamp")
+            end
+        end
+    end
 end
 
 -- ------------------------------------------------------------ lightning
@@ -424,10 +697,20 @@ function LightningBolt:init(points)
     end
     left, top = floor(left) - 4, floor(top) - 4
     for i = 1, #pts, 2 do pts[i], pts[i + 1] = pts[i] - left, pts[i + 1] - top end
-    self.pts = pts
     self.life = BOLT_FRAMES
     self:setCenter(0, 0)
-    self:setSize(math.ceil(right) - left + 5, math.ceil(bottom) - top + 5)
+    -- The bolt only flickers. Rasterize the polyline once inside its own
+    -- bounds, so clipped segments never create invalid LCD rectangles.
+    local img = gfx.image.new(math.ceil(right) - left + 5, math.ceil(bottom) - top + 5, gfx.kColorClear)
+    gfx.pushContext(img)
+        gfx.setColor(gfx.kColorWhite)
+        gfx.setLineWidth(4)
+        for i = 1, #pts - 3, 2 do gfx.drawLine(pts[i], pts[i + 1], pts[i + 2], pts[i + 3]) end
+        gfx.setColor(gfx.kColorBlack)
+        gfx.setLineWidth(2)
+        for i = 1, #pts - 3, 2 do gfx.drawLine(pts[i], pts[i + 1], pts[i + 2], pts[i + 3]) end
+    gfx.popContext()
+    self:setImage(img)
     self:moveTo(left, top)
     self:setZIndex(Z.EFFECT)
     self:add()
@@ -436,59 +719,55 @@ end
 function LightningBolt:update()
     self.life -= 1
     if self.life <= 0 then self:remove() return end
-    if self.life % 2 == 0 then self:markDirty() end
-end
-
-function LightningBolt:draw()
-    if self.life % 4 == 1 then return end   -- (flickers)
-    local p = self.pts
-    gfx.setColor(gfx.kColorWhite)
-    gfx.setLineWidth(4)
-    for i = 1, #p - 3, 2 do gfx.drawLine(p[i], p[i + 1], p[i + 2], p[i + 3]) end
-    gfx.setColor(gfx.kColorBlack)
-    gfx.setLineWidth(2)
-    for i = 1, #p - 3, 2 do gfx.drawLine(p[i], p[i + 1], p[i + 2], p[i + 3]) end
-    gfx.setLineWidth(1)
+    self:setVisible(self.life % 4 ~= 1)
 end
 
 -- the storm caller: the enemy at the aim point (or the nearest in range),
 -- then on to the nearest not yet struck, `chain` in all
-function MapWeapons.storm(x, y, angle, ammo, aimX, aimY)
+function MapWeapons.chain(x, y, ammo, aimX, aimY)
     local first = Damage.near(aimX, aimY, 30)[1]
     if first then
         local fx, fy = Damage.center(first)
         if sqrt((fx - x) ^ 2 + (fy - y) ^ 2) > ammo.range then first = nil end
     end
     first = first or Damage.near(x, y, ammo.range)[1]
-    local points = {x, y}
-    if not first then
-        -- nothing to strike: a fizzle into the air
-        points[3], points[4] = x + cos(rad(angle)) * 90, y + sin(rad(angle)) * 90
-        LightningBolt(points)
-        return
-    end
+    local path = {}
+    local target, parent = first, {x=x, y=y}
     local struck = {}
-    local target = first
-    for _ = 1, ammo.chain do
-        struck[target] = true
+    while target do
         local tx, ty = Damage.center(target)
-        points[#points + 1], points[#points + 2] = tx, ty
-        Damage.hit(target, ammo.damage, {kind = "lightning"})
-        Effects.impact(tx, ty)
-        -- the nearest not yet struck within reach of any that was
-        local nextOne, best = nil, math.huge
-        for i = 1, #points - 2, 2 do
-            local sx, sy = points[i + 2], points[i + 3]
-            for _, s in ipairs(Damage.near(sx, sy, ammo.chainRange)) do
+        path[#path+1] = {x=tx, y=ty, target=target, parent=parent}
+        struck[target] = true
+        if #path == ammo.chain then break end
+        target = nil
+        local best = math.huge
+        for _, node in ipairs(path) do
+            for _, s in ipairs(Damage.near(node.x, node.y, ammo.chainRange)) do
                 if not struck[s] and Damage.distance[s] < best then
-                    nextOne, best = s, Damage.distance[s]
+                    target, best, parent = s, Damage.distance[s], node
                 end
             end
         end
-        if not nextOne then break end
-        target = nextOne
     end
-    LightningBolt(points)
+    return path
+end
+
+function MapWeapons.storm(x, y, angle, ammo, aimX, aimY)
+    Duets.bolt()
+    local path = MapWeapons.chain(x, y, ammo, aimX, aimY)
+    if #path == 0 then LightningBolt({x,y,x+cos(rad(angle))*90,y+sin(rad(angle))*90}) end
+    local hits, lastLink = 0, nil
+    for _, node in ipairs(path) do
+        local p, target = node.parent, node.target
+        LightningBolt({p.x,p.y,node.x,node.y})
+        if Damage.hit(target, ammo.damage, {kind="lightning"}) then
+            lastLink = target
+            if Damage.isBurning(target) then Mastery.earn(target.burnMap == "swamp" and "jugStorm" or "firestorm",nil,target) end
+            hits += 1
+            Effects.impact(node.x,node.y)
+        end
+    end
+    if hits >= 3 then Mastery.earn("STORM",nil,lastLink) end
 end
 
 -- --------------------------------------------------------------- tractor
@@ -508,8 +787,7 @@ end
 
 -- each tick: grab what's at the aim point (a helicopter: pulled down; a
 -- boss's part: damaged) and show the beam to it
-function TractorBeam:tick(x, y, ammo, aimX, aimY)
-    self.life = BEAM_LIFE
+local function grab(x, y, ammo, aimX, aimY)
     local target = nil
     for _, s in ipairs(Damage.near(aimX, aimY, 40)) do
         if s.tag == "helicopter" or s.tag == "bosspart" then
@@ -522,6 +800,12 @@ function TractorBeam:tick(x, y, ammo, aimX, aimY)
         tx, ty = Damage.center(target)
         if sqrt((tx - x) ^ 2 + (ty - y) ^ 2) > ammo.range then target = nil end
     end
+    return target, tx, ty
+end
+
+function TractorBeam:tick(x, y, ammo, aimX, aimY)
+    self.life = BEAM_LIFE
+    local target, tx, ty = grab(x, y, ammo, aimX, aimY)
     if target and target.tag == "helicopter" then
         (target --[[@as Helicopter]]):tractor(ammo.pull)
     elseif target then
@@ -588,13 +872,13 @@ end
 
 -- ------------------------------------------------------------- frost mark
 
-local FROST_IMAGE = nil
-local function frostImage()
-    if FROST_IMAGE then return FROST_IMAGE end
+local facets = {}
+local function frostImage(n)
+    if facets[n] then return facets[n] end
     local img = gfx.image.new(40, 22, gfx.kColorClear)
     gfx.pushContext(img)
-        for _, p in ipairs({{8, 8}, {22, 5}, {33, 12}, {15, 16}, {28, 18}}) do
-            local x, y = p[1], p[2]
+        for i = 1, n do
+            local x, y = 20 + (i - (n+1)/2)*12, 11
             gfx.setColor(gfx.kColorWhite)
             gfx.setLineWidth(3)
             gfx.drawLine(x - 4, y, x + 4, y)
@@ -607,7 +891,7 @@ local function frostImage()
             gfx.drawLine(x, y - 3, x, y + 3)
         end
     gfx.popContext()
-    FROST_IMAGE = img
+    facets[n] = img
     return img
 end
 
@@ -615,7 +899,7 @@ end
 class("FrostMark").extends(gfx.sprite)
 
 function FrostMark:init(heli)
-    FrostMark.super.init(self, frostImage())
+    FrostMark.super.init(self, frostImage(3))
     self.heli = heli
     self:setZIndex(Z.HELICOPTER + 2)
     self:add()
@@ -630,5 +914,31 @@ function FrostMark:update()
         return
     end
     self:moveTo(h.x + h.width / 2, h.y + h.height / 2)
-    self:setVisible(h.chilledLeft > 20 or h.chilledLeft % 6 < 3)
+    self:setImage(frostImage(math.ceil(h.chilledLeft / 30)))
+end
+
+-- Ask the same geometry used for a shot, without resolving any hits.
+function MapWeapons.preview(gun, target)
+    local kind = gun.gun.fire
+    if kind ~= "storm" and kind ~= "beam" and kind ~= "flame" and kind ~= "rail" then return end
+    if target and target.tag == "boss" then target = target:currentTarget() end
+    local ammo = AMMO_TYPE[gun.gun.ammoType]
+    local tx, ty = gun.targetX, gun.targetY
+    local angle = angleTo(gun.x, gun.y, tx, ty)
+    local x, y = gun:muzzle(angle)
+    if kind == "storm" then
+        local path = MapWeapons.chain(x, y, ammo, tx, ty)
+        for _, n in ipairs(path) do if n.target == target then return true, #path end end
+        return false, #path
+    elseif kind == "beam" then
+        return target ~= nil and grab(x, y, ammo, tx, ty) == target
+    elseif kind == "rail" then
+        local first, n = RailShot(x,y,angle,ammo,1,true)
+        return first ~= nil and (first == target or n >= 2), nil, n >= 2
+    elseif target then
+        local cx, cy = Damage.center(target)
+        local d = sqrt((cx-x)^2+(cy-y)^2)
+        Damage.distance[target] = d
+        return d <= ammo.range and inCone(target,x,y,curl(angle),ammo)
+    end
 end

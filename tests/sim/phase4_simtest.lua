@@ -126,6 +126,12 @@ SimTest.add("unlocks: a-bomb crates only drop once unlocked", function()
     Save.set("stats", ALL_UNLOCKED)
     for _ = 1, 60 do
         local c = Crate(200)
+        SimTest.expect(c.itemName ~= "ABOMB", "current run keeps its manifest")
+        c:pickUp()
+    end
+    game:newGame(1234)
+    for _ = 1, 60 do
+        local c = Crate(200)
         if c.itemName == "ABOMB" then found = true end
         c:pickUp()
     end

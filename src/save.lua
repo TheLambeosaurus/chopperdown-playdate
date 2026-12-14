@@ -2,7 +2,7 @@
 
 local DEFAULTS <const> = {
     bestScore = 0,       -- most points
-    audio = "music",     -- the "sound" menu option: "off", "music" (the creatures' band) or "all"
+    audio = "music",     -- the "sound" menu option: "off", "music" (the creatures' band) "cues" or "all"
     band = 0,            -- how many creatures have gathered in the cave
 }
 
@@ -46,6 +46,12 @@ function Save.set(key, value)
         data[key] = value
         playdate.datastore.write(data)
     end
+end
+
+-- Finish a run or sign it in one datastore write.
+function Save.update(fields)
+    for key, value in pairs(fields) do data[key] = value end
+    playdate.datastore.write(data)
 end
 
 -- Back to a fresh save: defaults only (the debug panel's "Reset save data").

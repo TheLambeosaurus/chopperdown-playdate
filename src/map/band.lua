@@ -411,9 +411,10 @@ end
 -- last point, pointing that way. hands: a flat list of points to draw fists
 -- at (gripping the rope); knot: a point to draw the knot round the peak at.
 function BandRope:show(pts, grapple, hands, knot)
-    local t = Perf.clock()
+    local timing = Debug.perfDeep
+    local t = timing and Perf.clock()
     self:place(pts, grapple, hands, knot)
-    Perf.since("BandRope.show", t)
+    if timing then Perf.since("BandRope.show", t) end
 end
 
 -- copies list shifted by (-left, -top) into dst (reused, so no garbage);
@@ -527,6 +528,7 @@ local function bgSprite(z)
     s:setCenter(0.5, 1)
     s:setZIndex(z)
     s:setVisible(false)
+    s:setUpdatesEnabled(false)
     s:add()
     return s
 end
@@ -538,7 +540,19 @@ function Band.songFor(wave)
     local turn = (math.max(wave or 1, 1) - 1) // Settings.get("songWaves")
     if choice == "by map" then
         local list = Level.current and Level.current.songs
-        if list and #list > 0 then return list[turn % #list + 1] end
+        if list and #list > 0 then
+            local circuit = #Director.LEVELS * Director.WAVES_PER_LEVEL
+            local visit = (math.max(wave or 1, 1) - 1) // circuit
+            local g = Debug.game
+            if visit == 0 and g and g.mode == "normal" and not g.training and not g.session then
+                local fav = (Save.get("openers") or {})[g.levelName]
+                if fav and Bands.count(Bands.key()) == MEMBERS then
+                    for _, key in ipairs(list) do if fav == key then return key end end
+                end
+            end
+            if Settings.get("songWaves") == 2 and #Director.LEVELS % #list == 0 then turn += visit end
+            return list[turn % #list + 1]
+        end
         choice = "by wave"
     end
     if choice ~= "by wave" then return choice end
@@ -548,6 +562,7 @@ end
 -- wave: the run's wave (picks the song)
 function Band:init(wave)
     Band.super.init(self)
+    self.visits = {}
     self.key = Bands.key()                                    -- which band (map/bands)
     self.members = math.min(Bands.count(self.key), MEMBERS)   -- in the cave
     self.walker = nil
@@ -563,13 +578,13 @@ function Band:init(wave)
     -- cave picture itself only changes when the band's pose does)
     self.fireSprite = bgSprite(Z.BIGFOOT - 1)
     self.fireSprite:setCenter(0, 0)
-    self.noteSprites = {}
-    for i = 1, MEMBERS do
-        local n = bgSprite(Z.BIGFOOT - 1)
-        n:setCenter(0, 0)
-        n:setImage(NOTE_IMAGE)
-        self.noteSprites[i] = n
-    end
+    self.notes = bgSprite(Z.BIGFOOT - 1)
+    self.notes:setCenter(0, 0)
+    self.accent = bgSprite(Z.BIGFOOT - 1)
+    self.accent:setCenter(0, 0)
+    self.accent:setImage(NOTE_IMAGE)
+    self.caveHidden = true
+    if Debug.game and Debug.game.show and Debug.game.show.running then return end
     Music.setSong(Band.songFor(self.wave))
     self:playCave()
 end
@@ -580,7 +595,7 @@ function Band:playCave()
     if self.members == 0 then
         Music.stop()
     else
-        Music.play(self.members)
+        Music.play(self.members, self.solo)
     end
 end
 
@@ -603,13 +618,18 @@ function Band:setMembers(n)
 end
 
 -- The level changed to one with another band: this map's band takes over
--- the cave, as many as had gathered here before. Whoever was on the way in
--- goes home.
+-- the cave. Keep each visit's walker and wait clock within this run.
 function Band:switchTo(key)
+    self.visits[self.key] = {walker=self.walker, wait=self.waitLeft, members=self.members}
     self.key = key
     self.members = math.min(Bands.count(key), MEMBERS)
-    self.walker = nil
-    self.waitLeft = self.members == 0 and rand(BIGFOOT_MIN, BIGFOOT_MAX) or gapFrames()
+    local prior = self.visits[key]
+    if prior and prior.members == self.members then
+        self.walker, self.waitLeft = prior.walker, prior.wait
+    else
+        self.walker = nil
+        self.waitLeft = self.members == 0 and rand(BIGFOOT_MIN, BIGFOOT_MAX) or gapFrames()
+    end
     self.cutawayShown = nil
     self:playCave()
 end
@@ -795,18 +815,47 @@ function Band:enterCave()
 end
 
 -- wave: the run's wave now (the song can change with it)
+function Band:respond(id)
+    local i = Mastery.part(id)
+    self.answer, self.answerUntil = math.min(i, math.max(1,self.members)), self.tick + 30
+    if self:isComplete() and not self.nextSolo then self.nextSolo = i end
+end
+
 function Band:update(wave)
     self.tick += 1
     if wave and wave ~= self.wave then self.wave = wave end
-    local key = Bands.key()
-    if key ~= self.key then self:switchTo(key) end
-    local song = Band.songFor(self.wave)
-    if song ~= Music.state.song then
+    -- The score only changes at a wave, map, lineup or settings change.
+    local g = assert(Debug.game)
+    if self.songWave ~= self.wave or self.songLevel ~= Level.current or self.songMembers ~= self.members
+        or self.songRevision ~= Settings.revision or self.songMode ~= g.mode or self.songSession ~= g.session then
+        local key = Bands.key()
+        if key ~= self.key then self:switchTo(key) end
+        self.songWave, self.songLevel, self.songMembers = self.wave, Level.current, self.members
+        self.songRevision, self.songMode, self.songSession = Settings.revision, g.mode, g.session
+        self.song = Band.songFor(self.wave)
+    end
+    local song = self.song
+    if song ~= Music.state.song and not (Debug.game.show and Debug.game.show.running) then
+        self.solo, self.nextSolo = self.nextSolo, nil
         Music.setSong(song)
+        self:playCave()
         self:announce()
+        if self.solo and self.members >= self.solo then
+            Debug.game.guide.bandNews = "SOLO  "..Bands.get(self.key).members[self.solo]:upper()
+        end
+    end
+    if Debug.game.session then
+        if Debug.game.session == "remix" and Debug.game.arrangement then
+            self.members = MEMBERS
+            local solo = Debug.game.arrangement == 1 and 2 or 7
+            if Music.state.featured ~= solo then Music.play(MEMBERS,solo) end
+        end
+        self:show()
+        return
     end
     local walker = self.walker
-    local t = Perf.clock()
+    local timing = Debug.perfDeep
+    local t = timing and Perf.clock()
     if self:isComplete() then
         -- nothing left to do but play
     elseif walker then
@@ -816,10 +865,14 @@ function Band:update(wave)
         self.waitLeft -= 1
         if self.waitLeft <= 0 then self:appear() end
     end
-    Perf.since("Band.step", t)
-    t = Perf.clock()
-    self:show()
-    Perf.since("Band.show", t)
+    if timing then Perf.since("Band.step", t) end
+    if timing then t = Perf.clock() end
+    if not g.busy or self.tick % 3 == 0 or g.offsetX ~= self.lastOffset or self.walker or self.walkerShown
+        or self.shownMembers ~= self.members or self.shownBand ~= self.key or self.caveHidden then
+        self.lastOffset = g.offsetX
+        self:show()
+    end
+    if timing then Perf.since("Band.show", t) end
 end
 
 -- a new song: says so over the cave, if anyone's there to play it
@@ -842,6 +895,7 @@ local leanCache = {}   -- climbing creatures, tipped toward the rock
 
 -- places and draws the walker, its rope and the cutaway for this frame
 function Band:show()
+    if not self.walker and not self.walkerShown and self.members == 0 and self.caveHidden then return end
     local scroll = Background.scroll()
     local kind = Level.current and Level.current.background or "jungle"
     local caveX, floorY = Background.cave(kind)
@@ -953,8 +1007,12 @@ function Band:show()
             ws:setImage(img, facing < 0 and gfx.kImageFlippedX or gfx.kImageUnflipped)
             ws:moveTo(floor(ox + x), floor(oy + y))
         end
-        ws:setVisible(true)
-    else
+        if not self.walkerShown then
+            self.walkerShown = true
+            ws:setVisible(true)
+        end
+    elseif self.walkerShown then
+        self.walkerShown = false
         ws:setVisible(false)
         rope:hide()
     end
@@ -962,45 +1020,84 @@ function Band:show()
     -- the cave, open once someone's going in
     local cut = self.cutawaySprite
     local open = self.members > 0 or inside
-    cut:setVisible(open)
-    local playing = open and Music.isPlaying() and self.members > 0
+    -- The walker can travel outside the cutaway. Cull only the cave layers.
+    if not open or ox < CUT_LEFT - CUT_W - 10 or ox > DISPLAY_WIDTH + CUT_LEFT + 10 then
+        if not self.caveHidden then
+            cut:setVisible(false)
+            self.fireSprite:setVisible(false)
+            self.notes:setVisible(false)
+            self.accent:setVisible(false)
+            self.caveHidden = true
+        end
+        return
+    end
+    local entered = self.caveHidden
+    self.caveHidden = false
+    local playing = self.members > 0 and Music.isPlaying()
+    local changed = entered or self.shownMembers ~= self.members or self.shownBand ~= self.key
+        or self.shownKind ~= kind or self.shownPlaying ~= playing
     local cutX, cutY = floor(ox) - CUT_LEFT, oy - CUT_TOP
-    if open then
-        -- the kept scene for this pose: set only when the pose changes
-        local pose = playing and (3 + floor(self.tick / 6) % 2) or 3
-        local key = kind .. self.key .. self.members .. (playing and "p" or "r") .. pose
-        if key ~= self.cutawayShown then
-            self.cutawayShown = key
-            cut:setImage(sceneImage(kind, self.key, self.members, playing, pose))
-        end
+    local moved = changed or self.lastX ~= cutX or self.lastY ~= cutY
+    local fs, notes = self.fireSprite, self.notes
+    if changed then
+        self.shownMembers, self.shownBand, self.shownKind, self.shownPlaying = self.members, self.key, kind, playing
+        cut:setVisible(true)
+        fs:setVisible(self.members > 0)
+        notes:setVisible(playing)
+        self.noteFrames = {}
+    end
+    if moved then
+        self.lastX, self.lastY = cutX, cutY
         cut:moveTo(cutX, cutY)
-    end
-    -- the fire, flickering
-    local fs = self.fireSprite
-    fs:setVisible(open and self.members > 0)
-    if open and self.members > 0 then
-        local flicker = floor(self.tick / 5) % 2
-        if flicker ~= self.fireShown or self.fireBand ~= self.key then
-            self.fireShown, self.fireBand = flicker, self.key
-            fs:setImage(fireImage(self.key, flicker))
-        end
         fs:moveTo(cutX + cx(FIRE_X) - FIRE_W // 2, cutY + cy(FIRE_Y) - (FIRE_H - 8))
+        notes:moveTo(cutX, cutY)
     end
-    -- the notes rising over the players (moved every third frame: a pixel
-    -- at a time, so it looks the same, for a third of the work)
-    local def = Bands.get(self.key)
-    for i = 1, (self.tick % 3 == 0 or not playing) and MEMBERS or 0 do
-        local n = self.noteSprites[i]
-        local t = (self.tick + i * 11) % NOTE_CYCLE
-        local show = playing and i <= self.members and t < NOTE_CYCLE * 2 // 3
-        n:setVisible(show)
-        if show then
-            local spot = SPOTS[i]
-            local _, h = Creatures.size(def.members[i])
-            local side = spot[1] > FIRE_X and -1 or 1
-            n:moveTo(cutX + cx(spot[1]) + side * 6 + (i % 3) - 3,
-                cutY + cy(spot[2]) - h - 7 - t * NOTE_RISE // NOTE_CYCLE)
+    local tick = self.tick
+    local pose = playing and 3 + tick // 6 % 2 or 3
+    if changed or pose ~= self.cutawayShown then
+        self.cutawayShown = pose
+        cut:setImage(sceneImage(kind, self.key, self.members, playing, pose))
+    end
+    local flicker = tick // 5 % 2
+    if self.members > 0 and (changed or flicker ~= self.fireShown) then
+        self.fireShown = flicker
+        fs:setImage(fireImage(self.key, flicker))
+    end
+
+    -- One layer for the ten distinct positions in the rising-note loop.
+    -- The current soloist gets a separately timed accent.
+    if playing and (changed or tick % 3 == 0) then
+        local phase = (tick % NOTE_CYCLE) // 3 * 3
+        local image = self.noteFrames[phase]
+        if not image then
+            image = gfx.image.new(CUT_W, CUT_H, gfx.kColorClear)
+            local members = Bands.get(self.key).members
+            gfx.pushContext(image)
+            for i = 1, self.members do
+                local t = (phase + i * 11) % NOTE_CYCLE
+                if t < NOTE_CYCLE * 2 // 3 then
+                    local spot = SPOTS[i]
+                    local _, h = Creatures.size(members[i])
+                    local side = spot[1] > FIRE_X and -1 or 1
+                    NOTE_IMAGE:draw(cx(spot[1]) + side * 6 + i % 3 - 3, cy(spot[2]) - h - 7 - t * NOTE_RISE // NOTE_CYCLE)
+                end
+            end
+            gfx.popContext()
+            self.noteFrames[phase] = image
         end
+        notes:setImage(image)
+    end
+    if self.answer and tick <= self.answerUntil then
+        local i = self.answer
+        local spot = SPOTS[i]
+        local _, h = Creatures.size(Bands.get(self.key).members[i])
+        local t = tick * 3 % NOTE_CYCLE
+        self.accent:moveTo(cutX + cx(spot[1]) - 3, cutY + cy(spot[2]) - h - 7 - t * NOTE_RISE // NOTE_CYCLE)
+        self.accent:setVisible(true)
+        self.accentShown = true
+    elseif self.accentShown then
+        self.accent:setVisible(false)
+        self.accentShown = false
     end
 end
 
@@ -1018,7 +1115,8 @@ function Band:destroy()
     self.ropeSprite:remove()
     self.cutawaySprite:remove()
     self.fireSprite:remove()
-    for _, n in ipairs(self.noteSprites) do n:remove() end
+    self.notes:remove()
+    self.accent:remove()
 end
 
 Band.MEMBERS = MEMBERS

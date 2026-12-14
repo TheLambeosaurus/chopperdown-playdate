@@ -87,6 +87,7 @@ function Helicopter:init(opts)
     Helicopter.super.init(self, art)
 
     local difficulty = Difficulty.forLevel(opts.level or 0)
+    if opts.introductory then difficulty.fireIntervalMS *= 1.5 end
     self.tag = "helicopter"
     self.health = kind.hp or difficulty.health * kind.health
     self.speed = kind.speed
@@ -119,8 +120,8 @@ function Helicopter:init(opts)
     -- made the Playdate redraw all of it 30 times a second)
     self:addState("fly_left", 1, 4, {loop = true, tickStep = 2})
     self:addState("fly_right", 1, 4, {loop = true, flip = gfx.kImageFlippedX, tickStep = 2})
-    self:addState("hit_left", nil, nil, {frames = {5,5,5}, nextAnimation = "fly_left"})
-    self:addState("hit_right", nil, nil, {frames = {5,5,5}, nextAnimation = "fly_right", flip = gfx.kImageFlippedX})
+    self:addState("hit_left", nil, nil, {frames = {5,5}, nextAnimation = "fly_left"})
+    self:addState("hit_right", nil, nil, {frames = {5,5}, nextAnimation = "fly_right", flip = gfx.kImageFlippedX})
     self:addState("exit_left", 7, 11, {loop = false})
     self:addState("exit_right", 7, 11, {loop = false, flip = gfx.kImageFlippedX})
     self:addState("enter_left", nil, nil, {frames = LEVEL_IN_LEFT, reverse = true, nextAnimation = "fly_left"})
@@ -143,7 +144,10 @@ function Helicopter:init(opts)
     end
     self:moveTo(-200, OFFSCREEN_Y)
 
-    local bullet = {damage = AMMO_TYPE.MINIGUN_BULLET.damage, speed = difficulty.bulletSpeed, isPlayerShooting = false}
+    local source = opts.boat and "Patrol boat" or (opts.lander and "Lander" or
+        (opts.pattern == "sniper" and "Sniper" or (opts.pattern == "strafe" and "Low pass" or "Air fire")))
+    local bullet = {source = source, damage = AMMO_TYPE.MINIGUN_BULLET.damage,
+        speed = difficulty.bulletSpeed, isPlayerShooting = false}
     local mount = self.isBoat and BoatArt.MOUNT or (self.design and HeliArts.MOUNTS[self.design]) or nil
     self.gun = MiniGun(difficulty.fireIntervalMS, bullet, self.scale, mount)
     -- (the pilot sits in the original art's cockpit; the new designs draw their own)
@@ -151,6 +155,8 @@ function Helicopter:init(opts)
     self.pilot = nil
     if kind.pilot and self.craft == "helicopter" and not self.design then self.pilot = Pilot() end
 
+    self.firstWreck = false
+    self.openingPass = opts.openingPass
     self.patternName = opts.pattern or "hover"
     self.pattern = Patterns[self.patternName]
     assert(self.pattern, "unknown attack pattern: " .. tostring(self.patternName))
@@ -280,12 +286,25 @@ function Helicopter:hit(shot)
     damage *= playerDamageScale()
     -- the frost cannon chills it: the next other hit does double
     if shot.ammo.chill then
+        self.chillMotion = Mastery.moving(self) and RunClock.frame + CHILL_FRAMES or nil
+        self.chillTick = shot.firedAt or RunClock.frame
         self.chilledLeft = CHILL_FRAMES
         self.frostMark = self.frostMark or FrostMark(self)
-    elseif self.chilledLeft > 0 then
+    elseif self.chilledLeft > 0 and shot.ammo.kind ~= "burn" and shot.ammo.kind ~= "gas"
+        and shot.ammo.kind ~= "splash" and shot.ammo.kind ~= "pool" then
         damage *= 2
         self.chilledLeft = 0
-        Popup(self:centerX(), self.y, {"SHATTER!"})
+        if self.frostMark then self.frostMark:update() end
+        BeatMark(self:centerX(), self.y + self.height/2, "split", 18)
+        Mastery.earn("FROST",nil,self)
+        if shot.ammo.kind == "return" and shot.ammo.thrown and self.chillTick and self.chillTick >= shot.ammo.thrown then
+            Mastery.earn("returnIce", {0, self.chillTick - shot.ammo.thrown, RunClock.frame - shot.ammo.thrown},self)
+        elseif shot.ammo.kind == "lightning" then
+            Mastery.earn("relay",nil,self)
+        elseif shot.ammo == AMMO_TYPE.RAIL then
+            Mastery.earn("bell",nil,self)
+        end
+        self.chillMotion = nil
     end
     self.health -= damage
     Sfx.heliHit()
@@ -297,8 +316,12 @@ function Helicopter:hit(shot)
         self:takeDown("shot")
     elseif self.phase == "hover" or self.phase == "swing" or self.phase == "aim" then
         -- no flash while swooping; it's too quick to notice
-        self:showPose("hit")
-        self.gun:flashHit()
+        if Save.get("reduceShake") or playdate.getReduceFlashing() then
+            BeatMark(self:centerX(),self.y+self.height/2,"ring",7)
+        else
+            self:showPose("hit")
+            self.gun:flashHit()
+        end
     end
     return true
 end
@@ -316,7 +339,7 @@ function Helicopter:explode(onGround)
     elseif self.kind == "gunship" then
         Explosion(self.x, self.y, self.facingLeft)
         if onGround and not self.isLander then
-            Wreck(self.x + self.width / 2, self.y + self.height - 5, "gunship")
+            self.wreck = Wreck(self.x + self.width / 2, self.y + self.height - 5, "gunship", self.firstWreck)
         end
     else
         Effects.blast(self.x + self.width / 2, self.y + self.height / 2, 24)
@@ -354,11 +377,25 @@ function Helicopter:updateTractor()
     else
         delta = -math.min(self.tractorDrop, TRACTOR_RISE)
     end
+    local old = self.tractorDrift or 0
+    local steer = self.tractorLeft > 0 and Player.current and clamp(Player.current.vx / 100,-1.5,1.5) or 0
+    self.tractorDrift = clamp(old + steer, -36, 36)
+    if self.tractorDrop + delta <= 0 then self.tractorDrift = 0 end
+    if self.tractorDrift ~= old then self:moveBy(self.tractorDrift - old, 0) end
+    self.rising = delta < 0
     self.tractorDrop += delta
     if not self:isFlying() then self:moveTo(self.x, self.y + delta) end
     local ground = Map.current and Map.current:groundY(self:centerX()) or DISPLAY_HEIGHT - 16
     if self.y + self.height * 0.75 >= ground then
         self.tractorLeft, self.tractorDrop = 0, 0
+        if self.chilledLeft > 0 then
+            self.chilledLeft = 0
+            Mastery.earn("coldMoon",nil,self)
+        end
+        if Level.current and Level.current.landingX and math.abs(self:centerX() - Level.current.landingX) <= 24 then
+            Mastery.earn("TRACTOR",nil,self)
+            if math.abs(self:centerX() - Level.current.landingX) <= 5 then Mastery.earn("lunar",nil,self) end
+        end
         self:takeDown("tractor")
         Effects.blast(self:centerX(), self.y + self.height * 0.6, 20)
         return true
@@ -370,6 +407,7 @@ end
 -- pulled down `pull` px a frame for a moment
 function Helicopter:tractor(pull)
     if self.phase == "crash" or self.exploded then return end
+    self.rising,self.rebounded=false,false
     self.tractorLeft, self.tractorPull = 4, pull
 end
 
@@ -383,7 +421,8 @@ function Helicopter:update()
     end
     self.ageFrames += 1
 
-    local t = Perf.clock()
+    local timing = Debug.perfDeep
+    local t = timing and Perf.clock()
     if self:isFlying() then
         local x, y = self:advanceFlight()
         if self.exploded then return end   -- the crash finished this frame
@@ -399,38 +438,38 @@ function Helicopter:update()
                 end
             end
         else
-            self:moveTo(x, y + self.tractorDrop)
+            self:moveTo(x + (self.tractorDrift or 0), y + self.tractorDrop)
         end
     end
     if self.phase ~= "crash" and (self.tractorLeft > 0 or self.tractorDrop > 0) and self:updateTractor() then
         return
     end
 
-    Perf.since("Helicopter.flight", t)
-    t = Perf.clock()
+    if timing then Perf.since("Helicopter.flight", t) end
+    if timing then t = Perf.clock() end
     if self.phase ~= "crash" then
         self.pattern.update(self)
     end
-    Perf.since("Helicopter.pattern", t)
+    if timing then Perf.since("Helicopter.pattern", t) end
     if self.exploded then return end
 
     -- the gun aims at the player unless the pattern picked something else
     local tx, ty = self.playerX, self.playerY
     if self.gunTarget then tx, ty = self.gunTarget.x, self.gunTarget.y end
-    t = Perf.clock()
+    if timing then t = Perf.clock() end
     self.gun:track(self.x, self.y, self.facingLeft, self.phase == "exit", tx, ty)
-    Perf.since("Helicopter.gunAim", t)
-    t = Perf.clock()
+    if timing then Perf.since("Helicopter.gunAim", t) end
+    if timing then t = Perf.clock() end
     updateEnemyAnimation(self)
-    Perf.since("Helicopter.anim", t)
-    t = Perf.clock()
+    if timing then Perf.since("Helicopter.anim", t) end
+    if timing then t = Perf.clock() end
     if self.pilot then
         -- the pilot only fits the level art (frames 1-5), not the tilted swoops
         -- (frame 0 means a one-shot animation ended and left its last, tilted frame up)
         local frame = self:getCurrentFrameIndex()
         self.pilot:follow(self, self.phase ~= "crash" and frame ~= nil and frame >= 1 and frame <= 5)
     end
-    Perf.since("Helicopter.pilot", t)
+    if timing then Perf.since("Helicopter.pilot", t) end
 end
 
 -- a constant, not a function: no Lua call for each thing it touches

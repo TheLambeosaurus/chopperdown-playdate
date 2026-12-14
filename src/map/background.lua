@@ -786,7 +786,9 @@ end
 
 function Background:init(kind)
     Background.super.init(self, nil)
-    cache[kind] = cache[kind] or BUILDERS[kind]()
+    -- The seven deterministic panoramas are exported from BUILDERS with
+    -- the Simulator. Fall back to the original builder for new levels.
+    cache[kind] = cache[kind] or gfx.image.new("scenery/"..kind) or BUILDERS[kind]()
     self.image = cache[kind]
     self.shownX = nil
     self:setImage(self.image)
@@ -797,6 +799,7 @@ function Background:init(kind)
     self:add()
     self.wrap = screenSprite(self.image)
     self.wrap:setVisible(false)
+    self.wrap:setUpdatesEnabled(false)
     self.wrap:add()
 end
 

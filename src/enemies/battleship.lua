@@ -256,7 +256,7 @@ function DepthCharge:init(x, y, fuseY, delay)
     self.age = 0
     self.baseX = x
     self.clearsOnLevelChange = true
-    self:setZIndex(Z.PROJECTILE)
+    self:setZIndex(Z.WEATHER + 2)
     self:moveTo(x, y)
     self:setVisible(self.delay <= 0)
     self:add()
@@ -288,7 +288,7 @@ function DepthCharge:burst()
     Sfx.smallBlast()
     local r = CHARGE_RADIUS
     for _, s in ipairs(gfx.sprite.querySpritesInRect(self.x - r, self.y - r, r * 2, r * 2)) do
-        if s.tag == "player" then (s --[[@as Player]]):hit({ammo = {damage = CHARGE_DAMAGE}}) end
+        if s.tag == "player" then (s --[[@as Player]]):hit({ammo = {source = "Depth charge", damage = CHARGE_DAMAGE}}) end
     end
     self:remove()
 end
@@ -320,7 +320,7 @@ local function fire(boss, part, cx, cy)
         Effects.shake(10, 4)
         Sfx.explosion()
         for i = -1, 1 do
-            local x = px + i * SHELL_SPREAD + rand(-8, 8)
+            local x = px + i * SHELL_SPREAD + Rngs.tactics:random(-8, 8)
             Effects.splash(x, SURFACE_Y)
             Bomb(x, SURFACE_Y + 2, 0, 1.5)
         end

@@ -50,6 +50,11 @@ import 'simtests/perf_simtest'
 import 'simtests/crateart_simtest'
 import 'simtests/mapweapons_simtest'
 import 'simtests/gunart_simtest'
+import 'simtests/arcade_simtest'
+import 'simtests/encore_simtest'
+import 'simtests/live_simtest'
+import 'simtests/tour_simtest'
+import 'simtests/stage_simtest'
 
 playdate.display.setRefreshRate(30)
 math.randomseed(1234)   -- repeatable runs

@@ -6,8 +6,8 @@
 --
 -- D minor over a D drone, quarter = 70: a slow tune that circles A with
 -- G and Bb on either side, a second part that climbs to F, and a last one
--- that goes up to A before settling back on D. It's in 4/4 like Hava
--- Nagila, so it uses the same parts (Song.arrange), with a drone for the
+-- that goes up to A before settling back on D. It uses the shared 4/4
+-- parts (Song.arrange), with a drone for the
 -- bagpipe and a slower drum. Pure data, no Playdate calls: unit-tested on
 -- desktop.
 
@@ -87,7 +87,7 @@ function HiddenPast.melody()
     return Song.melodyOf(FORM, STEPS)
 end
 
--- the parts that differ from Hava Nagila's
+-- overrides for the shared parts
 local OVERRIDES <const> = {
     -- bagpipe: D and A held all the way, as in the recording
     bagpipe = function()

@@ -32,6 +32,7 @@ function Snowdrift:init(x, groundY)
     self:setCenter(0.5, 1)
     self:moveTo(x, groundY + 2)
     self:setZIndex(Z.PLAYER + 1)   -- in front of the player's legs
+    self:setUpdatesEnabled(false)
     self:add()
 end
 

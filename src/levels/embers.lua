@@ -270,6 +270,6 @@ Levels.embers = {
         for _, col in ipairs(TREES) do
             perches[#perches + 1] = {(col - 0.5) * TILE_SIZE + (col % 2 == 0 and -6 or 6), (HEIGHTS[col] - 3) * TILE_SIZE + 6}
         end
-        map:addEmbers(PITS, LAVA_Y, {350, 630, 800}, perches, {{360, 440}, {620, 660}, {900, 1080}})
+        map:addEmbers(PITS, LAVA_Y, {240, 630, 800}, perches, {{360, 440}, {620, 660}, {900, 1080}})
     end,
 }

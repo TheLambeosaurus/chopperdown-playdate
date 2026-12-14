@@ -88,6 +88,7 @@ end)
 SimTest.add("helicopter: each kill makes the next one tougher", function()
     local game = H.freshGame()
     PERKS.INVINCIBLE:activate()
+    local initial = game.helicopter.gun.fireIntervalFrames
     local healths = {game.helicopter.health}
     for i = 1, 3 do
         local heli = game.helicopter
@@ -96,7 +97,8 @@ SimTest.add("helicopter: each kill makes the next one tougher", function()
         healths[#healths + 1] = game.helicopter.health
     end
     SimTest.expectEq(table.concat(healths, ","), "100,120,140,160", "health per helicopter")
-    SimTest.expect(game.helicopter.gun.fireIntervalFrames < 15, "fires faster by the 4th")
+    SimTest.expect(math.abs(initial - 22.5) < 0.1, "opening interval")
+    SimTest.expect(game.helicopter.gun.fireIntervalFrames < initial, "fires faster by the 4th")
 end)
 
 SimTest.add("helicopter: explosion debris is cleaned up", function()

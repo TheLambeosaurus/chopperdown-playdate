@@ -67,7 +67,7 @@ end
 -- Called by the helicopter each frame. `visible` is false while the art is
 -- tilted (the cockpit moves) or the helicopter is going down.
 function Pilot:follow(heli, visible)
-    self:setVisible(visible)
+    if self.visibleNow ~= visible then self.visibleNow = visible self:setVisible(visible) end
     if not visible then return end
 
     local facingLeft = heli.facingLeft

@@ -85,8 +85,8 @@ SimTest.add("slow-mo: the minigun fires 5x slower and the hover lasts longer", f
     PERKS.TIME_SLOW:activate()
     heli.gun.sinceShot = 0
     local slowed = shots(150)
-    SimTest.expect(normal >= 9, "normally ~10 shots in 5 s, got " .. normal)
-    SimTest.expect(slowed <= 3, "slow-mo ~2 shots in 5 s, got " .. slowed)
+    SimTest.expect(normal >= 6 and normal <= 7, "normally 6-7 shots in 5 s, got " .. normal)
+    SimTest.expect(slowed >= 1 and slowed <= 2, "slow-mo 1-2 shots in 5 s, got " .. slowed)
 
     heli.hoverLeft = 30
     SimTest.waitFrames(30)

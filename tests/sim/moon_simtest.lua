@@ -133,7 +133,7 @@ end)
 
 SimTest.add("songs: every map's songs play on the Playdate's sequencer", function()
     local game = H.freshGame()
-    SimTest.expectEq(#Music.SONGS, 25, "the first four and 21 more")
+    SimTest.expectEq(#Music.SONGS, 24, "three shared and 21 map songs")
     for _, s in ipairs(Music.SONGS) do
         Settings.set("bandSong", s.key)
         SimTest.waitFrames(2)
