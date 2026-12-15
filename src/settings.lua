@@ -113,7 +113,7 @@ Settings.DEFS = {
     {section = "PERFORMANCE (saved)"},
     -- ms the garbage collector gets every frame: steady small sweeps instead
     -- of a full collection that freezes the game for a third of a second
-    {key = "gcTime", label = "Garbage collect each frame", choices = {1, 2, 3, 5}, default = 2, unit = " ms"},
+    {key = "gcTime", label = "Garbage collect each frame", choices = {1, 2, 3, 5}, default = 1, unit = " ms"},
     -- above this much memory in use the collector also gets the frame's
     -- spare time (and all of it near the top), so it keeps up instead of
     -- stopping the game for a full collection (seconds, on the device)
@@ -165,9 +165,9 @@ local function load()
 end
 
 function Settings.get(key)
-    local def = byKey[key]
-    if not def then error("unknown setting " .. tostring(key)) end
-    return values[key]
+    local value = values[key]
+    if value == nil and not byKey[key] then error("unknown setting " .. tostring(key)) end
+    return value
 end
 
 -- true unless the setting is "off" (for the on/off and mode settings)

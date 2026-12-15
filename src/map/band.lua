@@ -856,7 +856,7 @@ function Band:update(wave)
     local walker = self.walker
     local timing = Debug.perfDeep
     local t = timing and Perf.clock()
-    if self:isComplete() then
+    if self.members >= MEMBERS then
         -- nothing left to do but play
     elseif walker then
         local caveX = Background.cave(Level.current and Level.current.background)
@@ -867,10 +867,13 @@ function Band:update(wave)
     end
     if timing then Perf.since("Band.step", t) end
     if timing then t = Perf.clock() end
-    if not g.busy or self.tick % 3 == 0 or g.offsetX ~= self.lastOffset or self.walker or self.walkerShown
-        or self.shownMembers ~= self.members or self.shownBand ~= self.key or self.caveHidden then
-        self.lastOffset = g.offsetX
-        self:show()
+    -- Even while the camera pans, the cave only moves on whole
+    -- background pixels. Avoid updating all three layers between them.
+    local scroll = Background.scroll()
+    if not g.busy or self.tick % 3 == 0 or scroll ~= self.lastScroll or self.walker or self.walkerShown
+        or self.shownMembers ~= self.members or self.shownBand ~= self.key or self.shownKind ~= Level.current.background then
+        self.lastScroll = scroll
+        self:show(scroll)
     end
     if timing then Perf.since("Band.show", t) end
 end
@@ -894,9 +897,9 @@ local INSIDE <const> = {top = true, ridge = true, tie = true, descend = true, le
 local leanCache = {}   -- climbing creatures, tipped toward the rock
 
 -- places and draws the walker, its rope and the cutaway for this frame
-function Band:show()
+function Band:show(scroll)
     if not self.walker and not self.walkerShown and self.members == 0 and self.caveHidden then return end
-    local scroll = Background.scroll()
+    scroll = scroll or Background.scroll()
     local kind = Level.current and Level.current.background or "jungle"
     local caveX, floorY = Background.cave(kind)
     local ox, oy = caveX - scroll, floorY   -- the cave mouth's floor on screen

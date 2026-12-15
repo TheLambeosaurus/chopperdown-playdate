@@ -195,5 +195,9 @@ function MiniGun:update()
             self:fireOnce()
         end
     end
-    if not self.offscreen then updateEnemyAnimation(self) end
+    -- Under pressure keep a quiet mount still. Hits and firing animate
+    -- immediately, and tracking above always follows the live position.
+    if not self.offscreen and (self.shooting or self.currentState ~= "shoot" or not Debug.game.busy) then
+        updateEnemyAnimation(self)
+    end
 end

@@ -250,5 +250,9 @@ function Salamander:update()
         return
     end
     self:moveTo(x, self.map:groundY(x))
-    self:setImage(SALAMANDER_IMAGES[floor(self.frame / 8) % 2 + 1], self.dir < 0 and gfx.kImageFlippedX or gfx.kImageUnflipped)
+    local pose = floor(self.frame / 8) % 2 + 1
+    if self.shownPose ~= pose or self.shownDir ~= self.dir then
+        self.shownPose, self.shownDir = pose, self.dir
+        self:setImage(SALAMANDER_IMAGES[pose], self.dir < 0 and gfx.kImageFlippedX or gfx.kImageUnflipped)
+    end
 end

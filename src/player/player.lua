@@ -287,6 +287,7 @@ function Player:init()
 
     self.selecting, self.bossWave = false, false
     self.tag = "player"
+    self:setTag(STREAM_PASS_THROUGH)
     self.position = Point.new(PLAYER_START_X, PLAYER_START_Y)
     ---@type fun(crate: Crate)? set by Game: what picking up a crate does
     self.onPickup = nil

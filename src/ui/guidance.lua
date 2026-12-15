@@ -159,6 +159,8 @@ function Guidance:init()
     self.firstRide, self.rideHint = nil, 0
     self.label = marker(320, 18, function() end)
     self.label:setIgnoresDrawOffset(true)
+    -- The lock bracket can cross the opening button hint as a craft enters.
+    self.label:setZIndex(Z.HUD_OVERLAY - 1)
     self.lock = marker(24, 18, function()
         for _, x in ipairs({1, 22}) do
             local dx = x == 1 and 4 or -4
@@ -344,16 +346,17 @@ function Guidance:indicators(g)
     self.lowPass = math.max(0,self.lowPass-1)
     local mark = Level.current.landingX
     visibleMarker(self.crater, mark ~= nil and g.gun.gun.fire == "beam")
-    if mark then self.crater:moveTo(mark,math.min(215,g.map:groundY(mark)-11)) end
+    if self.crater.shown then self.crater:moveTo(mark,math.min(215,g.map:groundY(mark)-11)) end
     visibleMarker(self.stripe, false)
     visibleMarker(self.drop, drop ~= nil)
     if drop then
         local x = clamp(drop:centerX(),1,WORLD_MAX_X-1)
-        if g.map:groundY(x)-drop.y-drop.height*0.75<=68 then
+        local ground = g.map:groundY(x)
+        if ground-drop.y-drop.height*0.75<=68 then
             self.stripe:moveTo(x,drop.y+drop.height+3)
             visibleMarker(self.stripe, true)
         end
-        self.drop:moveTo(x,math.min(220,g.map:groundY(x)-3))
+        self.drop:moveTo(x,math.min(220,ground-3))
     end
     if not g.selector then self.trayKey = nil end
     visibleMarker(self.tray, g.selector ~= nil)
@@ -487,7 +490,9 @@ function Guidance:step(g)
     -- ticks, always resolving the exact path on shots and target changes.
     local reach, sparks, pierce
     local kind = g.gun.gun.fire
-    if (kind=="storm" or g.busy and (kind=="beam" or kind=="rail"))
+    if kind~="storm" and kind~="beam" and kind~="rail" and kind~="flame" then
+        self.previewGun = nil
+    elseif (kind=="storm" or g.busy and (kind=="beam" or kind=="rail"))
         and (not g.gun.triggerHeld or not g.gun:canFire()) and self.previewGun==g.gun
         and self.previewTarget==self.target and self.previewTick==RunClock.frame-1 then
         reach,sparks,pierce=self.previewReach,self.sparks,self.previewPierce
@@ -497,24 +502,27 @@ function Guidance:step(g)
         self.previewPierce=pierce
     end
     self.sparks = sparks
-    visibleMarker(self.ready, false)
-    visibleMarker(self.notch, false)
-    local part = self.target and self.target.tag=="boss" and self.target:currentTarget()
+    local ready, notch = false, false
+    -- The target was chosen just before guidance, ahead of sprite motion.
+    local part = self.target and self.target.tag=="boss" and (g.aimPart or self.target:currentTarget())
     local warning = part and part.warn>0
     if self.target and (warning or self.lockLeft > 0 or reach ~= nil or g.gun.triggerHeld and g.gun.gun.mapWeapon) then
-        local x, y = self.target:aimPoint()
+        local x, y
+        if part then x, y = part:center() else x, y = self.target:aimPoint() end
         local visible = x >= g.cameraX and x <= g.cameraX + DISPLAY_WIDTH and y > 0
         visibleMarker(self.lock, visible)
         if visible then
             y = math.max(y, p.bossWave and 28 or 11)
             self.lock:moveTo(x,y)
-            if reach then self.ready:moveTo(x,y) visibleMarker(self.ready, true) end
-            if pierce or warning then self.notch:moveTo(x,y+11) visibleMarker(self.notch, true) end
+            if reach then self.ready:moveTo(x,y) ready = true end
+            if pierce or warning then self.notch:moveTo(x,y+11) notch = true end
             self.lockLeft = math.max(0, self.lockLeft - 1)
         end
     else
         visibleMarker(self.lock, false)
     end
+    visibleMarker(self.ready, ready)
+    visibleMarker(self.notch, notch)
     local landing = not p.onGround and not p.vehicle and (g.levelName == "moon" or g.levelName == "embers" or g.levelName == "sky")
     visibleMarker(self.shadow, landing)
     local gust = landing and g.map.wind and g.map.wind:gusting()

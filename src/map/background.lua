@@ -809,7 +809,10 @@ function Background:update()
         self.shownX = x
         self:moveTo(-x, 0)
         local wraps = WIDTH - x < DISPLAY_WIDTH
-        self.wrap:setVisible(wraps)
+        if self.wrapped ~= wraps then
+            self.wrapped = wraps
+            self.wrap:setVisible(wraps)
+        end
         if wraps then self.wrap:moveTo(WIDTH - x, 0) end
     end
 end
@@ -869,6 +872,7 @@ function Waterfall:init()
     Waterfall.super.init(self)
     self.images = waterfallImages()
     self.tick = 0
+    self.shownFrame = 1
     self:setIgnoresDrawOffset(true)
     self:setCenter(0, 0)
     self:setImage(self.images[1])
@@ -879,9 +883,15 @@ end
 function Waterfall:update()
     self.tick += 1
     local frame = floor(self.tick / FALL_FRAME_TICKS) % FALL_FRAMES + 1
-    if self:getImage() ~= self.images[frame] then self:setImage(self.images[frame]) end
+    if frame ~= self.shownFrame then
+        self.shownFrame = frame
+        self:setImage(self.images[frame])
+    end
     -- where it is on screen (the background repeats every WIDTH px)
     local x = (FALL_X - 4 - Background.scroll()) % WIDTH
     if x > DISPLAY_WIDTH then x -= WIDTH end
-    self:moveTo(x, FALL_TOP)
+    if self.shownX ~= x then
+        self.shownX = x
+        self:moveTo(x, FALL_TOP)
+    end
 end

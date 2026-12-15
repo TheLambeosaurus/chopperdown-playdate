@@ -74,6 +74,7 @@ function PlayerHeli:init(x, groundY, player)
     self.turn, self.tilt = 1, 2
     self:setImage(self.frames[2][1])
     self.tag = "playerheli"
+    self:setTag(STREAM_PASS_THROUGH)
     self.clearsOnLevelChange = true
     self:setCenter(0, 0)
     self:setZIndex(Z.HELICOPTER)

@@ -125,6 +125,27 @@ T.check(not d:isBossWave(), "wave 6 is normal")
 d.wave = 10
 T.check(d:isBossWave(), "and again at wave 10")
 
+-- Five waves between bosses and fourteen between visits to the same
+-- map give seventy waves before both schedules line up again.
+local marathon = Director.new(Rng.new(7312))
+local bosses = {}
+for wave = 1, 70 do
+    if marathon:isBossWave() then
+        local map = marathon:level()
+        bosses[map] = (bosses[map] or 0) + 1
+        marathon:onKill("boss")
+    else
+        for i = 1, 5 do marathon:onKill("gunship") end
+    end
+    T.eq(marathon.wave, wave + 1, "cleared wave " .. wave)
+end
+for _, map in ipairs(Director.LEVELS) do
+    T.eq(bosses[map], 2, "two boss waves in a full rotation for " .. map)
+end
+T.eq(marathon:level(), "jungle", "wave 71 starts the next rotation")
+T.eq(marathon.kills, 294, "cumulative count survives map and boss rotations")
+T.eq(marathon.waveKills, 0, "wave counter resets for the next rotation")
+
 -- same seed, same helicopters (daily challenge)
 local d1, d2 = Director.new(Rng.new(99)), Director.new(Rng.new(99))
 for _ = 1, 15 do d1:onKill("gunship") d2:onKill("gunship") end

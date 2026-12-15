@@ -84,11 +84,18 @@ end
 -- Advances an AnimatedSprite's animation at the enemy time scale, so
 -- rotors and guns slow down in slow-mo too.
 function updateEnemyAnimation(sprite)
-    sprite.animClock = (sprite.animClock or 0) + enemyTimeScale()
-    while sprite.animClock >= 1 do
-        sprite.animClock -= 1
+    -- At normal speed there is exactly one frame to advance. A fractional
+    -- remainder from slow motion stays unchanged.
+    if not Debug.freezeEnemies and not PERKS.TIME_SLOW.startTimeMS then
+        sprite:updateAnimation()
+        return
+    end
+    local clock = (sprite.animClock or 0) + enemyTimeScale()
+    while clock >= 1 do
+        clock -= 1
         sprite:updateAnimation()
     end
+    sprite.animClock = clock
 end
 
 -- the timed perk that runs out first, for the HUD (nil when none active)

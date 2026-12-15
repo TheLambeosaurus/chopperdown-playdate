@@ -296,7 +296,12 @@ SimTest.add("rides: vehicle stream preserves individual sweeps, cover, and resta
     end
     local cover = obstacle(126,"wall")
     local target = obstacle(132,"soldier")
+    -- The pickup overlaps both sweeps. Discarding a transparent candidate
+    -- must never discard a wall or a target from the same query.
+    local pickup = obstacle(126,"crate")
+    pickup:setTag(STREAM_PASS_THROUGH)
     local function pair()
+        game.busyUntil = RunClock.frame + 10
         for i=1,2 do Bullet.vehicle(120,96+i,0,AMMO_TYPE.MACHINEGUN_BULLET) end
         SimTest.waitFrames(4)
     end
@@ -305,10 +310,93 @@ SimTest.add("rides: vehicle stream preserves individual sweeps, cover, and resta
     cover:remove()
     pair()
     SimTest.expectEq(count,2,"both shots register")
+    SimTest.expectEq(H.countClass(Impact),1,"only overlapping puffs were combined")
+    pickup:remove()
     SimTest.expectEq(H.countClass(VehicleRounds),0,"empty layer removed")
     target:remove()
     Bullet.vehicle(120,96,0,AMMO_TYPE.MACHINEGUN_BULLET)
     game:newGame(1234)
     SimTest.waitFrames(2)
     SimTest.expectEq(H.countClass(VehicleRounds),0,"no rounds survive a restart")
+end)
+
+SimTest.add("rides: a clear stretch ends at a new obstacle on the same floor", function()
+    local g = onLevel("jungle")
+    local p = g.player
+    local ride = RideJeep(p.x,p.y,false)
+    ride:board(p)
+    local start = ride.x
+    H.crank(0,14)
+    SimTest.waitFrames(7)
+    SimTest.expect(ride.x > start+2,"moving on open ground")
+    local bumper = ride.model.w/2-4
+    local x = ride.x + bumper + 5
+    local wall = gfx.sprite.addEmptyCollisionSprite(x,ride.y-60,8,60) --[[@as any]]
+    wall.tag = "wall"
+    SimTest.waitFrames(8)
+    SimTest.expect(ride.x+bumper <= x+0.1,"the new wall blocks the jeep")
+    wall:remove()
+    SimTest.waitFrames(9)
+    SimTest.expect(ride.x+bumper > x,"resumes when the obstruction clears")
+    H.crank(0,0)
+end)
+
+SimTest.add("rides: busy frames thin only the display of a vehicle volley", function()
+    local g = onLevel("jungle")
+    local x, y = 120 - g.offsetX, 60 - g.offsetY
+    for i=0,1 do Bullet.vehicle(x,y+i*16,0,AMMO_TYPE.MACHINEGUN_BULLET) end
+    local layer = assert(firstOf(VehicleRounds))
+    local function render(busy)
+        g.busy = busy
+        -- Native draw targets the display, even inside a Lua image context.
+        -- Use the same surface as sprite.update on both paths.
+        gfx.pushContext()
+        gfx.setDrawOffset(0,0)
+        gfx.setColor(gfx.kColorWhite)
+        gfx.fillRect(100,50,40,40)
+        layer:draw(0,0,400,240)
+        gfx.popContext()
+        local image = gfx.getWorkingImage()
+        SimTest.expectEq(image:sample(120,60),gfx.kColorBlack,"lead tracer visible")
+        return image:sample(120,76)
+    end
+    SimTest.expectEq(render(true),gfx.kColorWhite,"one tracer while under load")
+    SimTest.expectEq(render(false),gfx.kColorBlack,"both rounds remain in the stream")
+    g:newGame()
+end)
+
+SimTest.add("rides: a shared empty sweep ends before a later lane hits", function()
+    local g = onLevel("jungle")
+    local hits = {}
+    local function sensor(x,y,name)
+        local s = gfx.sprite.addEmptyCollisionSprite(x,y,3,6) --[[@as any]]
+        s.tag = "soldier"
+        s.hit = function()
+            hits[#hits+1] = name
+            s:remove()
+            return true
+        end
+        return s
+    end
+    -- Both lanes cross empty space first. Only the second lane reaches
+    -- the near sensor. An object between the lanes must stay untouched.
+    local middle = sensor(141,73,"middle")
+    sensor(141,89,"near")
+    sensor(155,57,"far")
+    for _,y in ipairs({60,92}) do Bullet.vehicle(120,y,0,AMMO_TYPE.MACHINEGUN_BULLET) end
+    SimTest.waitFrames(8)
+    SimTest.expectEq(table.concat(hits,","),"near,far","independent sweeps in contact order")
+    SimTest.expectEq(H.countClass(VehicleRounds),0,"both contacts removed")
+    middle:remove()
+    g:newGame()
+end)
+
+SimTest.add("rides: level ground supports a parked ride and a gap does not", function()
+    local g = onLevel("sky")
+    local ride = RideJeep(100, g.map:groundY(100), false)
+    local y = ride.y
+    SimTest.expect(ride:fall() and ride.y == y, "supported with no vertical drift")
+    ride:moveTo(270, DISPLAY_HEIGHT)
+    SimTest.expect(not ride:fall() and ride.y > DISPLAY_HEIGHT, "empty columns are not floors")
+    ride:destroy()
 end)

@@ -119,13 +119,34 @@ SimTest.add("helicopter: explosion debris is cleaned up", function()
     SimTest.expect(after <= before + 6, ("sprites back to normal: %d before, %d after"):format(before, after))
 end)
 
+SimTest.add("crates: staggered parachutes match the SDK easing curve", function()
+    local game = H.freshGame()
+    H.pinHelicopter(game)
+    local function drop(x)
+        local actual = Crate(x,"UZI")
+        local reference = Crate(x,"UZI")
+        reference.fallTimer = playdate.frameTimer.new(200,-50,240,playdate.easingFunctions.inSine)
+        return actual, reference
+    end
+    local first, a = drop(150)
+    SimTest.waitFrames(23)
+    local second, b = drop(200)
+    for i=1,200 do
+        SimTest.waitFrames(1)
+        SimTest.expect(math.abs(first.y-a.y)<0.01 and math.abs(second.y-b.y)<0.01,"fall tick "..i)
+        SimTest.expect(first.landed==a.landed and second.landed==b.landed,"touchdown tick "..i)
+        if first.landed and second.landed then return end
+    end
+    SimTest.expect(false,"both pairs landed")
+end)
+
 SimTest.add("crates: land on the ground and can be picked up", function()
     local game = H.freshGame()
     PERKS.INVINCIBLE:activate()
     H.pinHelicopter(game)
     local crate = Crate(game.player.position.x + 120)
     crate.itemName = "SHOTGUN"
-    SimTest.waitUntil(function() return crate.fallTimer == nil end, 240, "crate to land")
+    SimTest.waitUntil(function() return crate.landed end, 240, "crate to land")
     SimTest.expect(crate.y > 150 and crate.y < 240, "landed near the ground, y=" .. crate.y)
     SimTest.screenshot("09_crate_landed")
     SimTest.hold(H.RIGHT)

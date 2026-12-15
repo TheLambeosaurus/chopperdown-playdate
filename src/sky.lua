@@ -138,6 +138,7 @@ function Sky:set(kind)
     if kind == self.kind then return end
     if self.overlay then self.overlay:remove() end
     self.overlay = nil
+    self.thinned = false
     self.kind = kind
     if kind == "rain" then
         self.overlay = RainOverlay()
@@ -150,6 +151,11 @@ function Sky:set(kind)
     end
 end
 
--- (the weather overlays move themselves; nothing to do each frame)
-function Sky:update()
+-- Drop the full-screen precipitation layer during sustained heavy
+-- action. Fog affects visibility and always tracks the player.
+function Sky:update(heavy)
+    if not self.overlay or self.kind == "fog" or self.thinned == heavy then return end
+    self.thinned = heavy
+    self.overlay:setVisible(not heavy)
+    self.overlay:setUpdatesEnabled(not heavy)
 end

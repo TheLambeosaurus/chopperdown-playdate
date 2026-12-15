@@ -256,3 +256,23 @@ T.add("arcade: map lessons and the seven-map result", function()
     T.screenshot("arcade_all_awards")
     Save.reset()
 end)
+
+T.add("onboarding: opening and pickup prompts stay readable over targeting markers", function()
+    Save.reset()
+    local g = H.freshGame()
+    T.waitUntil(function() return g.player.onGround end, 60, "landing")
+    local guide = g.guide
+    T.expect(guide.label:isVisible() and guide.text:find("Hold B"), "first action visible")
+    for _, marker in ipairs({guide.lock, guide.ready, guide.notch}) do
+        T.expect(guide.label:getZIndex() > marker:getZIndex(), "hint draws above the reticle")
+    end
+    T.expect(guide.label:getZIndex() < guide.danger:getZIndex(), "danger keeps priority")
+    local drop = Crate(g.player.x, "UZI")
+    g.player.onPickup(drop)
+    T.waitFrames(1)
+    T.expect(guide.text == guide.pickup and guide.text:find("UP"), "prompt for collected gear")
+    T.tap(H.UP)
+    T.waitFrames(1)
+    T.expectEq(g.gun.gun.name, "UZI", "release equips the drop")
+    T.expect(guide.text ~= guide.pickup, "expired pickup prompt cleared")
+end)
