@@ -13,6 +13,12 @@ local frameTimer <const> = playdate.frameTimer
 
 local START_Y <const> = -50
 local FALL_FRAMES <const> = 200
+-- Regular drops all follow the same curve. Index it once per game tick
+-- instead of allocating and running an SDK timer for every parachute.
+local descent = {}
+for i=0,FALL_FRAMES do
+    descent[i] = playdate.easingFunctions.inSine(i, START_Y, DISPLAY_HEIGHT - START_Y, FALL_FRAMES)
+end
 local CRATE_SIZE <const> = 30
 local LIFETIME_FRAMES <const> = 8 * 30     -- a landed crate disappears after 8 s
 local GOLD_LIFETIME_FRAMES <const> = 20 * 30   -- a map weapon's gold crate after 20
@@ -68,6 +74,7 @@ end
 -- "crateSteer"), then sits on the ground until the player
 -- walks into it, it expires (blinking first), or a helicopter shoots it.
 class("Crate").extends(gfx.sprite)
+Crate.tick = 0
 
 Crate.pool = Crate_pool
 Crate.daily = false
@@ -97,6 +104,7 @@ function Crate:init(centerX, itemName)
     self.collected, self.gone, self.drop = false, false, nil
     self.toss = nil
     self.tag = "crate"
+    self:setTag(STREAM_PASS_THROUGH)
     if itemName then
         for _, kind in ipairs(CRATE_TYPES) do
             if kind.item == itemName then self.kind = kind end
@@ -124,7 +132,12 @@ function Crate:init(centerX, itemName)
     self:moveTo(clamp(centerX - w / 2, TILE_SIZE, WORLD_MAX_X - w), START_Y)
     self:add()
 
-    self.fallTimer = frameTimer.new(FALL_FRAMES, START_Y, DISPLAY_HEIGHT, playdate.easingFunctions.inSine)
+    -- Scripted sessions retime, delay or replace the timer.
+    if Debug.game.session or Debug.game.training then
+        self.fallTimer = frameTimer.new(FALL_FRAMES, START_Y, DISPLAY_HEIGHT, playdate.easingFunctions.inSine)
+    else
+        self.fallStart = Crate.tick
+    end
 end
 
 function Crate:update()
@@ -137,12 +150,16 @@ function Crate:update()
         end
         return
     end
-    if not self.fallTimer then return end
+    local timer = self.fallTimer
+    local y
+    if timer then y = timer.value
+    elseif self.fallStart then y = descent[Crate.tick - self.fallStart] or DISPLAY_HEIGHT
+    else return end
 
     -- Settings "crateSteer": with the crank out, turning it steers the chute
     local x = self.x
     local g = Debug.game
-    if g and (self.drop or self.towUntil) then x=x+Duets.chute(self,g) end
+    if g and (self.drop or self.towUntil) and (not g.player.vehicle or self.note) then x=x+Duets.chute(self,g) end
     if g and g.nudgeUntil and g.nudgeUntil >= RunClock.frame then
         self.nudge, g.nudgeUntil = 24, nil
     end
@@ -151,7 +168,7 @@ function Crate:update()
         x = x + clamp(Player.current.x-x-self.width/2,-1.5,1.5)
     end
     if self.toss then
-        x = x + self.toss*math.cos(math.pi*(self.fallTimer.value-START_Y)/210)
+        x = x + self.toss*math.cos(math.pi*(y-START_Y)/210)
     end
     if Crank.focus == "chutes" and Crank.change ~= 0 then
         local dx = clamp(Crank.change * Settings.get("crateSteerStrength"), -4, 4)
@@ -160,7 +177,6 @@ function Crate:update()
     x = clamp(x, TILE_SIZE, WORLD_MAX_X-self.width)
     -- Only walls affect parachute motion. While entirely above every
     -- wall, move normally and leave the collider available for catches.
-    local y = self.fallTimer.value
     if y + self.height < Map.current.highestFloor then
         self:moveTo(x, y)
         return
@@ -177,8 +193,8 @@ end
 -- swap the parachute for the plain crate, sitting where the box was
 function Crate:land()
     if self.note then self.note:remove() end
-    self.fallTimer:remove()
-    self.fallTimer = nil
+    if self.fallTimer then self.fallTimer:remove() end
+    self.fallTimer, self.fallStart = nil, nil
 
     local boxX = self.x + self.width / 2 - 3
     local boxY = self.y + self.height - CRATE_SIZE / 2

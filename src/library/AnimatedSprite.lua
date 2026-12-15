@@ -78,9 +78,9 @@ function AnimatedSprite:init(imagetable, states, animate)
 	end
 end
 
-local function drawFrame(self)
-	local state = self.states[self.currentState]
-	local image = self._image
+local function drawFrame(self, state, image)
+	state = state or self.states[self.currentState]
+	image = image or self._image
 	local flip = state.flip ~ self.globalFlip
 	-- Default states inherit unit scales. Avoid reapplying rotation and
 	-- scaling on held frames, including consecutive identical poses.
@@ -215,7 +215,7 @@ local function addState(self, params)
 	state["onLoopFinishedEvent"] = params.onLoopFinishedEvent -- Event that will be raised when animation changes to the final frame
 	state["onAnimationEndEvent"] = params.onAnimationEndEvent -- Event that will be raised after animation in this state ends
 
-	state.simpleLoop = state.loop == true and not state.reverse and not state.yoyo
+	state.simpleForward = not state.reverse and not state.yoyo
 		and state.frameStep == 1 and state.framesCount > 1
 		and state.onFrameChangedEvent == emptyFunc and state.onLoopFinishedEvent == emptyFunc
 	return state
@@ -475,29 +475,31 @@ end
 ---Invoke manually to move the animation to the next frame.
 function AnimatedSprite:updateAnimation()
 	if (self._enabled) then
-		self._ticks += 1
-		if ((self._ticks - self._previousTicks) >= self.states[self.currentState].tickStep) then
-			local state = self.states[self.currentState]
-			-- A repeating rotor or idle pose visits consecutive frames
-			-- without events. Retain the general path for state changes.
-			if state.simpleLoop and self._currentFrame ~= 0 and not self.forcedSwitchOnLoop then
-				local nextFrame = self._currentFrame + 1
-				local first = state.firstFrameIndex --[[@as integer]]
-				local last = first + state.framesCount - 1
-				if nextFrame == last then self._loopsFinished = self._loopsFinished + 1
-				elseif nextFrame > last then nextFrame = first end
-				self._currentFrame = nextFrame
-				self._image = self.imagetable[state.frames and state.frames[nextFrame] or nextFrame]
-				drawFrame(self)
-				self._previousTicks += state.tickStep
-				return
-			end
+		local state = self.states[self.currentState]
+		local ticks, previous = self._ticks + 1, self._previousTicks
+		self._ticks = ticks
+		if ticks - previous >= state.tickStep then
 			local loop = state.loop
 			local loopsFinished = self._loopsFinished
 			if (type(loop) == "number" and loop <= loopsFinished or
 				type(loop) == "boolean" and not loop and loopsFinished >= 1 or
 				self.forcedSwitchOnLoop == loopsFinished) then
 				self:forceNextAnimation(true)
+				return
+			end
+			-- The same straight-through advance works for one-shots and
+			-- loops once the end-of-animation check has run.
+			if state.simpleForward and self._currentFrame ~= 0 then
+				local nextFrame = self._currentFrame + 1
+				local first = state.firstFrameIndex --[[@as integer]]
+				local last = first + state.framesCount - 1
+				if nextFrame == last then self._loopsFinished = self._loopsFinished + 1
+				elseif nextFrame > last then nextFrame = first end
+				self._currentFrame = nextFrame
+				local image = self.imagetable[state.frames and state.frames[nextFrame] or nextFrame]
+				self._image = image
+				drawFrame(self, state, image)
+				self._previousTicks = previous + state.tickStep
 				return
 			end
 			processAnimation(self)

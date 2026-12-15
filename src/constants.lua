@@ -4,6 +4,10 @@ local Point <const> = playdate.geometry.point
 DISPLAY_WIDTH, DISPLAY_HEIGHT = playdate.display.getSize()
 DISPLAY_WIDTH_HALF = DISPLAY_WIDTH / 2
 
+-- SDK numeric tag used by native/stream.c, independent of the Lua tag.
+-- A vehicle volley always passes through its rider, vehicles and pickups.
+STREAM_PASS_THROUGH = 1
+
 -- background tile map
 TILE_SIZE = 20
 TILE_PER_ROW = 57

@@ -40,6 +40,7 @@ class("Pilot").extends(gfx.sprite)
 
 function Pilot:init()
     Pilot.super.init(self)
+    self:setUpdatesEnabled(false) -- moved by Helicopter:update
     self.waveFrame = nil                     -- nil when not waving
     self.untilWave = rand(WAVE_GAP_MIN, WAVE_GAP_MAX)
     self.shown = nil

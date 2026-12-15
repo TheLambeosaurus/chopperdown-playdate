@@ -470,11 +470,12 @@ end
 -- the closest.
 function Game:updateAim(px, py)
     local gx, gy = self.gun.x, self.gun.y
+    self.aimPart = nil
     if Settings.get("autoAim") ~= "smart" then
         for _,t in ipairs(self:aimCandidates()) do Mastery.track(t,t.x,t.y) end
         local target = self:nearestTarget(gx, gy)
         self.aimTarget = target
-        if target then self.aimX, self.aimY = target:aimPoint() end
+        if target then self.aimX, self.aimY, self.aimPart = target:aimPoint() end
         return
     end
     local camX = -gfx.getDrawOffset()
@@ -482,13 +483,15 @@ function Game:updateAim(px, py)
     local best, bestScore, bestX, bestY
     for _, t in ipairs(self:aimCandidates()) do
         Mastery.track(t,t.x,t.y)
-        local tx, ty = t:aimPoint()
+        local tx, ty, part = t:aimPoint()
         local dx, dy = tx - gx, ty - gy
         local score = dx * dx + dy * dy
         if tx < camX - 10 or tx > camX + DISPLAY_WIDTH + 10 then score *= AIM_OFFSCREEN end
         if dx * facing < -20 then score *= AIM_BEHIND end
         if t == self.aimTarget then score *= AIM_STICK end
-        if not bestScore or score < bestScore then best, bestScore, bestX, bestY = t, score, tx, ty end
+        if not bestScore or score < bestScore then
+            best, bestScore, bestX, bestY, self.aimPart = t, score, tx, ty, part
+        end
     end
     self.aimTarget = best
     if not best then return end
@@ -813,6 +816,10 @@ function Game:update()
 
     -- the ground under the player: searchlights aim there (steady while jumping)
     if player.onGround or not self.groundY then self.groundY = py end
+    if self.sky.overlay then
+        local first = self.helicopters[1]
+        self.sky:update(self.busy and (player.vehicle ~= nil or player.bossWave or (first ~= nil and first.kind == "boss")))
+    end
     if timing then Perf.lap("sky") end
     self:updateCamera(px)
     if timing then Perf.lap("camera") end
@@ -834,7 +841,7 @@ function Game:update()
     local h = self.hudArgs
     -- Distribute secondary readouts when under pressure. Damage, scoring,
     -- weapon swaps, ammo changes and input feedback stay immediate.
-    if not h or not self.busy or RunClock.frame % 3 == 0 or self.selector
+    if not h or not self.busy or RunClock.frame % (player.vehicle and 6 or 3) == 1 or self.selector
         or player.health ~= h.health or h.wave ~= self.director.wave or h.score ~= self.score.total
         or h.gun ~= self.gun.gun or h.ammo ~= floor(self.gun.gun.ammo or 0)
         or self.gun.queueUntil or h.queued or self.gun.beatUntil == RunClock.frame then
@@ -1063,7 +1070,7 @@ end
 -- (plus any explosion shake)
 function Game:updateCamera(playerX)
     local x = floor(clamp(playerX - DISPLAY_WIDTH_HALF + 60, CAMERA_MIN_X, CAMERA_MAX_X))
-    self.map:focus(x)
+    if x ~= self.cameraX or not self.map.focusX then self.map:focus(x) end
     local ox, oy = -x + Effects.shakeX, Effects.shakeY
     if x ~= self.cameraX or ox ~= self.offsetX or oy ~= self.offsetY then
         self.cameraX, self.offsetX, self.offsetY = x, ox, oy
@@ -1125,6 +1132,7 @@ function Game.worldFrame(game)
     spriteUpdate()            -- every sprite's update, then drawing what changed
     Mastery.flush(game)
     if timing then Perf.lap("sprites+draw") end
+    Crate.tick += 1
     frameTimerUpdate()
     timerUpdate()
     if timing then Perf.lap("timers") end

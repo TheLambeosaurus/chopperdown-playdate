@@ -110,6 +110,7 @@ end
 -- reusable records so each round needs neither a sprite nor a collider.
 class("VehicleRounds").extends(gfx.sprite)
 local stream
+local lastImpactFrame, lastImpactX, lastImpactY
 -- Plain pdc builds use the Lua path. The extension only stores pointers
 -- to images pinned by the two module-local image caches above.
 local reset, append = rawget(_G, "streamReset"), rawget(_G, "streamAppend")
@@ -129,6 +130,7 @@ end
 
 function Bullet.resetStream()
     if native then reset() end
+    lastImpactFrame = nil
     stream = nil -- Game:newGame has already removed the layer
 end
 
@@ -148,21 +150,29 @@ function Bullet.vehicle(x, y, angle, ammo)
     live[#live + 1] = b
 end
 
+-- Vehicle volleys share their appearance. Read the settings once per
+-- revision and keep the already-cached image for a plain round.
+local styleRevision, streamRim, streamGrow, streamTracers, plainImage
 local function initRound(b, x, y, angle, ammo)
     local a = rad(angle)
     b.ammo, b.damageScale = ammo, 1
     b.dx, b.dy = ammo.speed * cos(a), ammo.speed * sin(a)
     b.x, b.y, b.lastX, b.lastY = x, y, x, y
     b.born, b.age = RunClock.frame, 0
-    local style = Settings.get("bullets")
-    local rim, grow = style == "classic" and 0 or 1, style == "big" and 1 or 0
-    b.core = 3 + grow
-    if ammo.tracer and Settings.get("weaponLook") == "new" then
-        local t = tracerImage(ammo.tracer, angle, rim, grow)
+    if styleRevision ~= Settings.revision then
+        local style = Settings.get("bullets")
+        streamRim, streamGrow = style == "classic" and 0 or 1, style == "big" and 1 or 0
+        streamTracers = Settings.get("weaponLook") == "new"
+        styleRevision, plainImage = Settings.revision, nil
+    end
+    b.core = 3 + streamGrow
+    if ammo.tracer and streamTracers then
+        local t = tracerImage(ammo.tracer, angle, streamRim, streamGrow)
         b.image, b.hx, b.hy = t.image, t.hx, t.hy
     else
-        local w = b.core + 2 * rim
-        b.image, b.hx, b.hy = bulletImage(w, w, rim, false, gfx.kColorBlack), w/2, w/2
+        local w = b.core + 2 * streamRim
+        plainImage = plainImage or bulletImage(w, w, streamRim, false, gfx.kColorBlack)
+        b.image, b.hx, b.hy = plainImage, w/2, w/2
     end
 end
 
@@ -170,12 +180,31 @@ local function contact(b, x, y)
     local x0, y0, size = b.lastX, b.lastY, b.core
     b.lastX, b.lastY = x, y
     local hits = querySprites(min(x0,x)-size/2, min(y0,y)-size/2, abs(x-x0)+size, abs(y-y0)+size)
-    if #hits > 1 then nearestFirst(hits,x0,y0) end
+    -- A stream crosses its own vehicle, the rider and nearby pickups.
+    -- Only sort if two contacts can actually stop it. In that case sort
+    -- the original array so equal-distance ordering stays unchanged.
+    if #hits > 1 then
+        local found = false
+        for i=1,#hits do
+            local tag = hits[i].tag
+            if tag == "wall" or tag == "boss" or Damage.TARGETS[tag] then
+                if found then nearestFirst(hits,x0,y0) break end
+                found = true
+            end
+        end
+        if not found then return false end
+    end
     for i=1,#hits do
         local s = hits[i] --[[@as any]]
         local tag = s.tag
         if tag == "wall" or tag == "boss" or (Damage.TARGETS[tag] and s:hit(b)) then
-            Effects.impact(x,y)
+            -- Coalesce only overlapping puffs from the same tick. Every
+            -- contact above still applies its damage in order.
+            if not Debug.game.busy or lastImpactFrame ~= RunClock.frame
+                or abs(x-lastImpactX) > 8 or abs(y-lastImpactY) > 8 then
+                Effects.impact(x,y)
+                lastImpactFrame, lastImpactX, lastImpactY = RunClock.frame, x, y
+            end
             return true
         end
     end
@@ -224,11 +253,17 @@ end
 function VehicleRounds:draw()
     local g = assert(Debug.game)
     local ox, oy = g.offsetX or 0, g.offsetY or 0
-    if native then draw(ox, oy) return end
+    -- One visible tracer per volley under load. The complete stream
+    -- still advances, resolves hits and produces impact feedback.
+    if native then draw(ox, oy, g.busy) return end
     local live = self.live
+    local shown
     for i=1,#live do
         local b = live[i]
-        b.image:draw(floor(b.x + ox - b.hx + 0.5), floor(b.y + oy - b.hy + 0.5))
+        if not g.busy or b.born ~= shown then
+            b.image:draw(floor(b.x + ox - b.hx + 0.5), floor(b.y + oy - b.hy + 0.5))
+            shown = b.born
+        end
     end
 end
 
@@ -333,7 +368,11 @@ function Bullet:update()
     local cr = self.hitRect
     local left, top = math.min(x0, x1) + cr.dx, math.min(y0, y1) + cr.dy
     local hits = querySprites(left, top, math.abs(x1 - x0) + cr.w, math.abs(y1 - y0) + cr.h)
-    if #hits > 1 then nearestFirst(hits, x0, y0) end
+    -- The query usually includes this sprite. With one other contact
+    -- there is no ordering decision and no need to fetch both bounds.
+    if #hits > 2 or (#hits == 2 and hits[1] ~= self and hits[2] ~= self) then
+        nearestFirst(hits, x0, y0)
+    end
 
     for i = 1, #hits do
         local other = hits[i] --[[@as any]]

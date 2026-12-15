@@ -192,7 +192,8 @@ function AnimatedGun:update()
         self:showPose(self:canFire() and "ready" or "reloading")
     end
 
-    local step = Debug.game and Debug.game.busy and 8 or ROTATION_STEP
+    local busy = Debug.game and Debug.game.busy
+    local step = busy and 8 or ROTATION_STEP
     local snapped = floor(self.angle / step + 0.5) * step
     if snapped ~= self.shownAngle then
         self.shownAngle = snapped
@@ -208,12 +209,18 @@ function AnimatedGun:update()
     end
     if gatling then
         self:updateGatling()
-    elseif self.triggerHeld and (self.gun.shotsPerFrame or self:canFire()) then
-        -- (the car gatling: several rounds every frame, spraying, no reload)
-        local spray = self.gun.spray or 0
-        for round = 1, self.gun.shotsPerFrame or 1 do
-            self:fire(nil, spray > 0 and (Rngs.spread:random() * 2 - 1) * spray or nil, round > 1)
+    elseif self.triggerHeld and self.gun.shotsPerFrame then
+        -- Start a volley once. Every extra round consumes its own spread
+        -- sample in order, but shares the origin, pose and sound.
+        local gun, angle, rng = self.gun, self.angle, Rngs.spread
+        local spray = gun.spray
+        self:fire(nil, (rng:random() * 2 - 1) * spray)
+        local x, y = self.burstX, self.burstY
+        for round = 2, gun.shotsPerFrame do
+            Bullet.vehicle(x, y, angle + (rng:random() * 2 - 1) * spray, ammo)
         end
+    elseif self.triggerHeld and self:canFire() then
+        self:fire()
     end
     if self.pose ~= "ready" and not self.triggerHeld and self:canFire() then
         self:showPose("ready")
@@ -221,7 +228,9 @@ function AnimatedGun:update()
 
 
     -- idle poses are a single still frame; only the firing pose animates
-    if self.pose == "fire" then
+    -- During sustained vehicle fire keep the firing pose while under
+    -- load. Aim, shot timing and the release pose still update every tick.
+    if self.pose == "fire" and not (busy and self.triggerHeld and self.gun.vehicleOnly) then
         self:updateAnimation()
     end
 end
@@ -253,12 +262,7 @@ end
 
 -- charge: 0..1, extra damage (nothing charges shots now: always 0).
 -- jitter: degrees added to this shot's angle (the gatling's spray)
-function AnimatedGun:fire(charge, jitter, extraRound)
-    -- A vehicle burst shares one animation, report and recoil per tick.
-    if extraRound and self.gun.vehicleOnly then
-        self:spawnShot(self.burstX,self.burstY,self.angle + (jitter or 0),0)
-        return
-    end
+function AnimatedGun:fire(charge, jitter)
     self.queueUntil = nil
     -- while the trigger is held, schedule from the previous shot so the
     -- fire rate doesn't drift down to the frame rate
@@ -269,7 +273,7 @@ function AnimatedGun:fire(charge, jitter, extraRound)
         self.lastShotMS = t
     end
 
-    self:showPose("fire")
+    if self.currentState ~= "fire" and self.currentState ~= "fire_flipped" then self:showPose("fire") end
     local mx, my = self:muzzle()
     if self.gun.vehicleOnly then self.burstX, self.burstY = mx, my end
     self:spawnShot(mx, my, self.angle + (jitter or 0), charge or 0)

@@ -1,6 +1,90 @@
 # Chopper Down playtest
 
+## Patch review · 14 December 2026
+
+Keep the feature set and map layouts fixed for the next patch. The working build still uses v1.3.0 build 4. Run the release workflow only after review. Catalog submission also needs the [art, sound and writing checks](catalog-art-handoff.md#producer-and-developer-sign-off).
+
+The opening hint now draws above targeting marks and below danger cues. Compare the first landing and first pickup at 1× while a craft crosses the prompt. Check that the player can read the action, equip the item and see the prompt clear. Recheck boss warning counts, facing changes, smoke movement, vehicle boarding, ramps, gaps and dismounts.
+
+Local checks passed with 2,886 unit assertions, clean Lua diagnostics and 319 of 319 Simulator tests each for the Lua and native builds. The Simulator harness advanced most tests in batches of up to 40 frames. Audio probes and banner timing used single updates. A separate normal-speed capture verified the opening prompt. Both debug flags were off in the packaged build.
+
+### Playdate measurements
+
+Tested v1.3.0 source and the patch in separate native test apps with the same scripted input, audio streaming and full band. Each ran 1,081 frames including setup. Each row below measures 240 frames, excluding the scene entry interval from FPS. Long gaps count intervals over 40 ms. One pair per seed gives a spot check. The small changes may be run-to-run variation.
+
+| Scene | Seed | v1.3.0 FPS | Patch FPS | Long gaps before → after |
+|---|---|---:|---:|---:|
+| Boss | 127 | 28.22 | 28.40 | 21 → 16 |
+| Boss | 845 | 27.08 | 27.30 | 48 → 37 |
+| Jeep | 127 | 25.15 | 25.34 | 79 → 72 |
+| Jeep | 845 | 24.35 | 24.26 | 110 → 114 |
+
+To repeat, use a disposable bundle and save. Seed Lua and the new run, wait 30 frames, clear the sky and set wave 16. Enable invincibility and unlimited ammo. For the forced boss, hold B and alternate right and left every 30 frames. Restart with the same seed for the jeep. Board immediately, spawn a hover, hold B and alternate crank changes of +14° and −14° every 30 frames. Both builds finished aboard with identical scores per seed. Test apps were removed and the installed game's save checksum stayed unchanged.
+
+An earlier 4,019-frame hardware tour of the work in progress averaged 30.05 FPS at the opening, 29.57 in Jungle, 27.57 in Snowfield, 29.06 in Reef, 27.41 in Ember Crags, 27.84 in Bayou, 29.09 in Cloud Isles and 29.88 on the Moon. That longer scenario reached 24.98 FPS at the boss and 20.61 in the jeep. It used different encounters and is unsuitable for a direct comparison.
+
+### Performance follow-up
+
+The next pass used the patch above as its baseline. The Playdate profile attributed about 28 ms per dense jeep frame to sprite updates and drawing. Under load the game now shows one tracer per vehicle volley and less smoke. All rounds still move and register hits. The native build can check empty space once for a group of rounds. Animation, scrolling and boss updates skip redundant work. The default minimum garbage collection time dropped from 2 ms to 1 ms. The memory guard and saved preferences remain in place.
+
+These are single runs of the same 240-frame wave 16 scripts on hardware, with profiling disabled. Long gaps are frame intervals over 40 ms.
+
+| Scene | Seed | Patch FPS | Optimized FPS | Long gaps before → after |
+|---|---:|---:|---:|---:|
+| Boss | 127 | 28.40 | 29.16 | 16 → 9 |
+| Boss | 845 | 27.30 | 28.38 | 37 → 19 |
+| Jeep | 127 | 25.34 | 27.27 | 72 → 31 |
+| Jeep | 845 | 24.26 | 26.78 | 114 → 49 |
+
+Both jeep runs ended aboard with scores of 3,900 and 6,275, matching the baseline. A separate 600-frame run averaged 27.66 FPS, included three stalls and ended on foot. The short 120-frame samples on all seven maps averaged between 29.38 and 30.17 FPS. The full 2,551-frame device test recorded zero memory guard steps. All temporary device copies were removed and the installed save checksum stayed unchanged.
+
+The optimized build passed 2,886 unit assertions, Lua diagnostics and 322 of 322 Simulator tests in each of Lua and native mode. An accelerated 25,200-frame native Simulator run cycled through all seven maps twice with invincibility, all equipment and the busy setting forced on. It finished without errors or memory guard steps. Its virtual clock makes it useful for checking stability only.
+
+The local archive `build/performance-qa/ChopperDownPerformance.pdx.zip` uses a separate bundle ID and fresh save on first launch. The five numbered apps below predate this performance pass.
+
+### Frame pacing on the jeep and boss
+
+Use `build/frame-pacing/ChopperDownPacing.pdx.zip` for this revision. It has its own save. The map layouts and art files are unchanged. During heavy action, rain, snow and ash pause while riding or fighting a boss. Fog remains active. Sustained vehicle fire holds its firing pose and nearby impacts can share a puff. An idle enemy mount stops animating but still tracks the player. Check that aiming, pickups, HUD readouts and countdowns remain clear on the LCD.
+
+On level ground a single check for nearby objects lets a driven jeep skip the full collision and pickup checks on empty road. An obstruction or change in elevation restores the full checks. Normal parachutes share a precalculated drop curve while scripted sessions keep their custom timers. Boss countdowns reuse four small images.
+
+The baseline below is the optimized build from the preceding section. Each Playdate sample used the same wave 16 controls and 240 frames. The median interval was 33 ms for all four runs. The 95th percentile shows the interval that 95% of measured frames met or beat.
+
+| Scene | Seed | Previous FPS | New FPS | Gaps over 40 ms | 95th percentile | Worst interval |
+|---|---:|---:|---:|---:|---:|---:|
+| Boss | 127 | 29.16 | 29.96 | 9 → 1 | 36 ms | 42 ms |
+| Boss | 845 | 28.38 | 29.48 | 19 → 4 | 38 ms | 58 ms |
+| Jeep | 127 | 27.27 | 29.34 | 31 → 10 | 40 ms | 61 ms |
+| Jeep | 845 | 26.78 | 29.28 | 49 → 9 | 40 ms | 62 ms |
+
+The first device log ended after the first pair. The repeat ended at frame 926 during the second jeep encounter. The table uses the three completed encounters from the repeat and a separate cold launch for jeep 845. The latter has the same seed and inputs but a different cache and memory history. Both jeep runs finished aboard with the same scores as before. Long gaps fell from 108 to 24 overall. Sustained 30 FPS remains unverified, especially in extended fights.
+
+Both Simulator builds passed 325 of 325 checks, including a new obstacle on level road, overlapping pickups and contacts, precipitation recovery and staggered parachutes compared with SDK timers through touchdown. All 2,886 unit assertions passed and Lua diagnostics were clean. In a separate 8,581-frame native Simulator comparison across 12 seeds, scores and end-of-run boarding status matched the previous optimized build. Those runs forced busy mode and used accelerated time.
+
+Longer Simulator stress tests crossed the 4 MB collection threshold on both builds. In two 25,200-frame tours with seed 845 the guard ran on 2,185 frames before and 2,951 afterward. Retained Lua memory after collection was 4,158 and 4,198 KB respectively. The bot encountered different enemies, so the difference cannot be attributed to this change alone. Check a long uninterrupted hardware session before release.
+
+### Survival playthrough
+
+Survival has no final wave. The maps repeat every 14 waves and bosses arrive every five. A 70-wave run covers two boss fights on each of the seven maps. Wave 71 starts the next cycle in the Jungle with the score and difficulty intact.
+
+I used the autoplay bot in isolated native Simulator builds with a simulated 30 Hz clock and muted audio. The bot moved and fired with damage disabled through wave 70, without skipping waves or granting gear. I restored damage at wave 71 and checked that death and retry returned the player to wave 1 with zero points. This checks progression and transitions. The accelerated run cannot establish hardware frame pacing or how hard the game feels.
+
+The first tests exposed drawing warnings when a boomerang trail or a boss hit flash crossed the screen edge. I changed the effects to draw into small transparent images so the screen clips the finished image. I also removed a zero-width fill when the boss health bar empties. The Reef replay and ten runs with damage enabled produced no further warnings. The ten runs took 29,280 frames in total and matched the original death frames and scores. The best reached wave 6.
+
+The final replay with seed 81432800 cleared all 70 waves, defeated 14 bosses and restarted after death on wave 71. It matched the earlier run with that seed at every wave transition, including frame counts and scores. The final score was 659,200. The full 158,961 frames included the restart and produced no drawing warnings, stalls or fall rescues.
+
+Both Lua and native Simulator builds passed 326 of 326 checks, including Soundcheck, Daily Set, Remix transitions and clipping at the left edge. All 2,966 unit assertions passed and Lua diagnostics were clean.
+
+### Still open
+
+- [ ] Run the five unaided sessions below. Use a separate test bundle with a fresh profile per participant. Leave the owner's save alone. Record both attempts before giving hints.
+- [ ] Play the dense jeep encounter by hand on device. Check steering, fairness and cue visibility with fewer tracers. Look for hitches during dismounts. The densest scenes still fall short of 30 FPS.
+- [ ] Complete Soundcheck from title to results manually. The scripted tour reached play before its time limit. Check transitions, speaker mix, resume and a cold restart with a test save.
+- [ ] Repeat the device checks with the approved art and final audio. Recapture store media from that build.
+
 ## Two runs on a Playdate
+
+For this patch the local archive `build/catalog-qa/ChopperDown-5-playtests.zip` contains five separate test apps. Unzip it on the computer. Copy the numbered `CDTestN.pdx` folder for each participant into the device's Games folder in disk mode, then eject. Use the same number for that person's two runs. Each number has its own save and is fresh only on first use. The game files match the local patch except for `pdxinfo`. Skip `tools/install.sh` for these tests because it changes band progress in the regular game.
 
 Start five new players on fresh Normal runs. Let each play twice without instructions. Record what they actually do before asking what they noticed. Count a pickup as equipped only when the weapon changes.
 

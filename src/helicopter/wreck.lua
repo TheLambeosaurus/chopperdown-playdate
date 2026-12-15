@@ -81,7 +81,8 @@ function Wreck:update()
         -- sparks: this one can be started
         Effects.impact(self.x + rand(-10, 10), self.y - self.height + rand(4, 10))
     end
-    if self.lifeLeft % SMOKE_EVERY == 0 and self.lifeLeft > FADE_FRAMES then
+    local interval = Debug.game.busy and SMOKE_EVERY * 2 or SMOKE_EVERY
+    if self.lifeLeft % interval == 0 and self.lifeLeft > FADE_FRAMES then
         Effects.smoke(self.x + rand(-12, 12), self.y - self.height + 4, rand(3, 6))
     end
     if self.lifeLeft <= 0 then

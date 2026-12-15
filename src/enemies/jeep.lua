@@ -226,6 +226,7 @@ class("JeepGunner").extends(gfx.sprite)
 
 function JeepGunner:init(jeep)
     JeepGunner.super.init(self, GUNNER_IMAGE)
+    self:setUpdatesEnabled(false) -- the driver calls follow
     self.jeep = jeep
     self.tag = "gunner"
     self.kind = "gunner"

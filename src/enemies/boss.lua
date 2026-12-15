@@ -329,9 +329,7 @@ function BossRocket:explode()
     self:remove()
 end
 
-function BossRocket:collisionResponse()
-    return gfx.sprite.kCollisionTypeOverlap
-end
+BossRocket.collisionResponse = gfx.sprite.kCollisionTypeOverlap
 
 -- ------------------------------------------------------------- weak point
 
@@ -348,8 +346,24 @@ gfx.pushContext(iceDiamond)
     gfx.fillTriangle(1,5,4,9,7,5)
 gfx.popContext()
 
+-- Share the four countdown shapes. The dent and ice line can still
+-- change between the hull update and drawing, after a late hit.
+local countdown = {}
+for beats=0,3 do
+    local img = gfx.image.new(28,12,gfx.kColorClear)
+    gfx.pushContext(img)
+    gfx.setColor(gfx.kColorBlack)
+    gfx.fillRoundRect(0,0,28,12,4)
+    gfx.setColor(gfx.kColorWhite)
+    gfx.drawRoundRect(0,0,28,12,4)
+    for i=1,beats do gfx.fillRect(6*i-3,3,4,6) end
+    gfx.popContext()
+    countdown[beats] = img
+end
+
 function BossPart:init(boss, def)
     BossPart.super.init(self)
+    self:setUpdatesEnabled(false) -- placed and animated by the hull
     self.boss, self.def = boss, def
     self.tag = "bosspart"
     self.dent,self.iceUntil=nil,nil
@@ -359,11 +373,8 @@ function BossPart:init(boss, def)
     self.count:setZIndex(Z.HELICOPTER+3)
     self.count.draw = function()
         local beats=math.ceil(self.warn*3/WARN_FRAMES)
-        gfx.setColor(gfx.kColorBlack)
-        gfx.fillRoundRect(0,0,28,12,4)
+        countdown[beats]:draw(0,0)
         gfx.setColor(gfx.kColorWhite)
-        gfx.drawRoundRect(0,0,28,12,4)
-        for i=1,beats do gfx.fillRect(6*i-3,3,4,6) end
         if self.dent and self.dent>=RunClock.frame then gfx.drawLine(15,3,23,9) end
         if (self.iceUntil or -1)>=RunClock.frame then
             iceDiamond:draw(20,1)
@@ -391,7 +402,7 @@ function BossPart:isAlive()
 end
 
 function BossPart:center()
-    return self.x + self.width / 2, self.y + self.height / 2
+    return self.x + self.def.w / 2, self.y + self.def.h / 2
 end
 
 function BossPart:hit(shot)
@@ -410,13 +421,14 @@ function BossPart:look(frame, facingLeft)
     elseif self.name == "core" and not self.shielded then
         state = (frame // 8) % 2 == 0 and "glow" or "open"
     end
-    local key = state .. (facingLeft and "L" or "R")
-    if key ~= self.state then
+    if state ~= self.state or facingLeft ~= self.poseLeft then
         if self.lit ~= (state == "warn") then
             self.lit = state == "warn"
-            if self.boss.bar then self.boss.bar:refresh() end
+            -- During a countdown the bar already shows the beat count.
+            -- Only the world sprite flashes between those beats.
+            if self.warn <= 0 and self.boss.bar then self.boss.bar:refresh() end
         end
-        self.state = key
+        self.state, self.poseLeft = state, facingLeft
         self:setImage(partImage(self.def, state), facingLeft and gfx.kImageUnflipped or gfx.kImageFlippedX)
     end
 end
@@ -445,6 +457,8 @@ function BossBar:init(boss)
     self:setCenter(0, 0)
     self:moveTo(20, 4)
     self:setZIndex(Z.HUD)
+    self:setUpdatesEnabled(false)
+    self.order = table.shallowcopy(boss.parts)
     self:add()
     self:refresh()
 end
@@ -477,11 +491,18 @@ function BossBar:refresh()
         img:drawScaled(52-iw*scale/2,14-ih*scale,scale)
         local x, bw = 66, w - 72 - #self.boss.parts * 9
         gfx.drawRect(x, 3, bw, 8)
-        gfx.fillRect(x + 2, 5, (bw - 4) * left / total, 4)
-        local order = table.shallowcopy(self.boss.parts)
-        table.sort(order, function(a,b) return a.x + a.width/2 < b.x + b.width/2 end)
-        self.order = order
-        for i, p in ipairs(order) do
+        if left > 0 then gfx.fillRect(x + 2, 5, (bw - 4) * left / total, 4) end
+        -- The positions relative to the hull only change on a turn.
+        local leftFacing = self.boss.facingLeft
+        if self.orderFacing ~= leftFacing then
+            self.orderFacing = leftFacing
+            table.sort(self.order, function(a,b)
+                local ax, bx = a.def.x + a.def.w/2, b.def.x + b.def.w/2
+                if leftFacing then return ax < bx end
+                return ax > bx
+            end)
+        end
+        for i, p in ipairs(self.order) do
             local px = x + bw + 4 + (i - 1) * 9
             if p.shielded then
                 gfx.drawRoundRect(px + 1, 1, 4, 7, 2)
@@ -584,14 +605,17 @@ function Boss:iceTarget()
 end
 
 function Boss:currentTarget()
-    local ice,g = self:iceTarget(),Debug.game
-    if ice and g and g.arrangement==2 and g.gun and g.gun.gun.name=="RAIL"
-        and ice.iceUntil-RunClock.frame>=54 and g.player.turnedAt==self.iceTurn then return ice end
+    local g = Debug.game
+    if g and g.arrangement==2 and g.gun and g.gun.gun.name=="RAIL" then
+        local ice = self:iceTarget()
+        if ice and ice.iceUntil-RunClock.frame>=54 and g.player.turnedAt==self.iceTurn then return ice end
+    end
+    local playerX = self.playerX
     local best, bestD = nil, math.huge
     for _, p in ipairs(self.parts) do
-        if p:isAlive() and not p.shielded then
-            local cx = p:center()
-            local d = abs(cx - self.playerX)
+        if p.health > 0 and not p.shielded then
+            local cx = p.x + p.def.w / 2
+            local d = abs(cx - playerX)
             if d < bestD then best, bestD = p, d end
         end
     end
@@ -600,7 +624,10 @@ end
 
 function Boss:aimPoint()
     local part = self:currentTarget()
-    if part then return part:center() end
+    if part then
+        local x, y = part:center()
+        return x, y, part
+    end
     return self:centerX(), self.y + self.height / 2
 end
 
@@ -608,17 +635,20 @@ function Boss:isFrozen() return false end
 
 -- weak points follow the hull (mirrored when it faces right)
 function Boss:placeParts()
+    local left, x0, y0 = self.facingLeft, self.x, self.y
     for _, p in ipairs(self.parts) do
         local def = p.def
-        local x = self.facingLeft and def.x or self.w - def.x - def.w
-        p:moveTo(self.x + x, self.y + def.y)
-        p:look(self.frame, self.facingLeft)
-        local show=p:isAlive() and (p.warn>0 or (p.iceUntil or -1)>=RunClock.frame or (p.dent or -1)>=RunClock.frame)
-        p.count:setVisible(show)
+        local x = x0 + (left and def.x or self.w - def.x - def.w)
+        local y = y0 + def.y
+        p:moveTo(x, y)
+        p:look(self.frame, left)
+        local show=p.health > 0 and (p.warn>0 or (p.iceUntil or -1)>=RunClock.frame or (p.dent or -1)>=RunClock.frame)
+        if p.countShown ~= show then
+            p.countShown = show
+            p.count:setVisible(show)
+        end
         if show then
-            local cx,cy=p:center()
-            p.count:moveTo(cx,math.max(39,cy-p.height/2-7))
-            p.count:markDirty()
+            p.count:moveTo(x + def.w / 2, math.max(39, y - 7))
         end
     end
     if self.bar and self.barFacing ~= self.facingLeft then
@@ -706,10 +736,9 @@ function Boss:takeDown(cause)
 end
 
 -- counts a part's attack down: a warning flash first, then it fires
-function Boss:attack(part)
-    local scale = enemyTimeScale()
+function Boss:attack(part, scale)
+    scale = scale or enemyTimeScale()
     if scale == 0 or part.shielded then return end
-    local cx, cy = part:center()
     local def = part.def
     if part.firing > 0 then
         -- mid-sweep: a shot every few frames, swinging across the player
@@ -717,6 +746,7 @@ function Boss:attack(part)
         if part.sweepT <= 0 then
             part.sweepT = SWEEP_GAP
             local f = 1 - (part.firing - 1) / (SWEEP_SHOTS - 1)
+            local cx, cy = part:center()
             Bullet(cx, cy + 6, part.sweepFrom + f * part.sweepArc, SWEEP)
             Sfx.enemyGun()
             part.firing -= 1
@@ -733,7 +763,7 @@ function Boss:attack(part)
         if part.warn <= 0 then
             part.warn = 0
             self.bar:refresh()
-            self:fire(part, cx, cy)
+            self:fire(part, part:center())
         end
         return
     end
@@ -741,7 +771,7 @@ function Boss:attack(part)
     if part.cooldown <= 0 then
         part.cooldown = def.every * (self.enraged and 0.7 or 1)
         if def.attack == "bombs" then
-            self:fire(part, cx, cy)   -- (the core doesn't warn: it just drops them)
+            self:fire(part, part:center())   -- (the core doesn't warn: it just drops them)
         else
             part.warn,part.accented = WARN_FRAMES,false
             Music.cue(330)
@@ -803,7 +833,7 @@ function Boss:update()
         if self.focusPart then self.focusLeft = max(0, self.focusLeft - 1) end
         self:fly(scale)
         for _, p in ipairs(self.parts) do
-            if p:isAlive() then self:attack(p) end
+            if p.health > 0 then self:attack(p, scale) end
         end
     end
     if d.update then d.update(self) end

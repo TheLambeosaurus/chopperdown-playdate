@@ -34,6 +34,7 @@ function RideJeep:init(x, y, facingLeft, modelName)
     self.model = Jeep.MODELS[modelName or "jeep"]
     local m = self.model
     self.tag = "ridejeep"
+    self:setTag(STREAM_PASS_THROUGH)
     Crank.watch(self)
     self.clearsOnLevelChange = true
     self.facingLeft = facingLeft
@@ -93,6 +94,12 @@ end
 
 -- gravity and the ground; returns true when on the ground
 function RideJeep:fall()
+    -- The collision box ends at the wheels. A solid tile directly under
+    -- the centre proves support without another sweep through the player,
+    -- crates and bullets. Gaps and overhangs still use the full box.
+    if self.vy == 0 and self.y < DISPLAY_HEIGHT and Map.current:groundY(self.x) == self.y then
+        return true
+    end
     self.vy += self.model.gravity
     local _, _, collisions, count = self:moveWithCollisions(self.x, self.y + self.vy)
     local onGround = false
@@ -105,6 +112,20 @@ function RideJeep:fall()
     end
     if self.y > DISPLAY_HEIGHT + self.model.h then self:destroy() end
     return onGround
+end
+
+-- On level road one conservative query can rule out both a collision
+-- and a pickup. Any other object in the sweep (including wrecks and
+-- crates) leaves movement and collection to the normal collision path.
+local function clearRoad(ride, player, x, y, dx, m)
+    local goal = x + dx
+    if ride.vy ~= 0 or y >= DISPLAY_HEIGHT or goal < m.w/2 or goal > WORLD_MAX_X-m.w/2
+        or Map.current:groundY(goal) ~= y then return false end
+    local hits = gfx.sprite.querySpritesInRect(math.min(x,goal) - m.w/2, y-m.h, m.w + abs(dx), m.h)
+    for i=1,#hits do
+        if hits[i] ~= ride and hits[i] ~= player then return false end
+    end
+    return true
 end
 
 -- Called from Player:step while the player is in it: drives, then sits
@@ -133,16 +154,21 @@ function RideJeep:carry(player)
     if abs(move) > 0.1 and not Jeep.groundAhead(self --[[@as any]], heading) then
         move, self.speed = 0, 0
     end
-    local x0 = self.x
-    local _, _, collisions, count = self:moveWithCollisions(self.x + move, self.y)
-    for i = 1, count do
-        if collisions[i].other.tag ~= "wall" then self:runOver(collisions[i].other) end
-    end
-    if abs(move) > 0.5 and abs(self.x - x0) < abs(move) * 0.5 then
-        if not Jeep.blockedAt(self --[[@as any]], self.x + heading * 6, self.y - STEP_UP) then
-            self:moveTo(self.x + heading * 4, self.y - STEP_UP + 1)   -- up the step
-        else
-            self.speed = 0
+    local x0, y0, m = self.x, self.y, self.model
+    local clear = clearRoad(self, player, x0, y0, move, m)
+    if clear then
+        self:moveTo(x0+move, y0)
+    else
+        local _, _, collisions, count = self:moveWithCollisions(x0+move, y0)
+        for i = 1, count do
+            if collisions[i].other.tag ~= "wall" then self:runOver(collisions[i].other) end
+        end
+        if abs(move) > 0.5 and abs(self.x - x0) < abs(move) * 0.5 then
+            if not Jeep.blockedAt(self --[[@as any]], self.x + heading * 6, self.y - STEP_UP) then
+                self:moveTo(self.x + heading * 4, self.y - STEP_UP + 1)   -- up the step
+            else
+                self.speed = 0
+            end
         end
     end
     local travel = self.x - x0
@@ -159,10 +185,11 @@ function RideJeep:carry(player)
         end
         self.lastMove, self.lastMoveTick = travel, RunClock.frame
     end
-    local m = self.model
-    local minX, maxX = m.w / 2, WORLD_MAX_X - m.w / 2
-    if self.x < minX or self.x > maxX then self:moveTo(clamp(self.x, minX, maxX), self.y) end
-    self:fall()
+    if not clear then
+        local minX, maxX = m.w / 2, WORLD_MAX_X - m.w / 2
+        if self.x < minX or self.x > maxX then self:moveTo(clamp(self.x, minX, maxX), self.y) end
+        self:fall()
+    end
     if self.state == "gone" then
         self:hopOut(player)
         return
@@ -176,7 +203,7 @@ function RideJeep:carry(player)
         self.shownWheel, self.shownFlip = pose, flip
         self:setImage(m.empty[pose], flip)
     end
-    if abs(target) > 2 and self.frame % 4 == 0 then
+    if abs(target) > 2 and self.frame % (Debug.game.busy and 12 or 4) == 0 then
         Jeep.puff(self --[[@as any]], self.x - heading * m.w / 2, self.y - 6, 1, 4)
     end
     self.fuelMeter:show(self.x, self.y - m.h - 26, self.fuel / FUEL_FRAMES, self.fuel < 5 * 30)
@@ -188,7 +215,7 @@ function RideJeep:carry(player)
     player.onGround = true
     player:setCrouching(true)        -- the crouch frame reads as sitting
     player:moveTo(player.position.x, player.position.y)
-    player:collectCrates(self)
+    if not clear then player:collectCrates(self) end
 end
 
 -- anything on foot in the way gets run over

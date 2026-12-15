@@ -96,6 +96,8 @@ function Blast:update()
     local f = self.frame + 1
     self.frame = f
     if f >= 44 then self:remove()
+    -- Thin only the fading smoke frames when combat is over budget.
+    elseif f > 12 and f % 4 ~= 0 and Debug.game and Debug.game.busy then return
     elseif f <= 3 or f % 2 == 0 then
         local index = f <= 3 and f + 1 or 3 + f // 2
         if index > self.first then self:setImage(self.frames[index], self.flip) end
@@ -455,8 +457,7 @@ local SMOKE_FRAMES <const> = 34
 -- A single grey puff that rises, grows and thins (burning wrecks).
 class("Smoke").extends(gfx.sprite)
 
--- Each distinct puff is shared across trails. Move at the game rate,
--- changing the dither and radius only once every four ticks.
+-- Share each distinct puff across trails. Change its size every four ticks.
 local clouds = {}
 local function puff(radius, growth, step)
     local key = (radius * 32 + growth) * 16 + step
@@ -490,7 +491,14 @@ function Smoke:update()
     local f = self.frame + 1
     self.frame = f
     if f > SMOKE_FRAMES then self:remove() return end
-    self:moveBy(self.drift, -0.7)
+    -- Apply skipped motion on the next tick, including when load falls.
+    if f % 2 == 1 and Debug.game and Debug.game.busy then
+        self.skipped = true
+        return
+    end
+    local dt = self.skipped and 2 or 1
+    self.skipped = false
+    self:moveBy(self.drift * dt, -0.7 * dt)
     if f % 4 == 0 then self:setImage(puff(self.r0, self.growth, f // 4)) end
 end
 
@@ -676,7 +684,9 @@ function BeatMark:init(x, y, shape, radius, dx, dy)
     self.shape, self.r, self.age, self.size = shape, radius, 0, radius
     self.dx, self.dy = dx or 0, dy or 0
     self.reduced = calm()
-    self:setSize(radius*2+6, radius*2+6)
+    local side = radius*2+6
+    self:setSize(side,side)
+    self.canvas = gfx.image.new(side,side,gfx.kColorClear)
     self:setZIndex(Z.PROJECTILE + 2)
     self:moveTo(x, y)
     self:add()
@@ -685,13 +695,13 @@ end
 function BeatMark:update()
     self.age += 1
     if self.age >= (self.shape == "dash" and 5 or 10) then self:remove() return end
-    if not self.reduced then self:markDirty() end
+    if not self.reduced and self.shape ~= "dash" then self:markDirty() end
 end
 
-function BeatMark:draw()
+-- A thick stroke clipped to a sliver at the LCD edge can produce an
+-- inverted dirty rectangle. Rasterize the full mark, then clip the image.
+local function paintMark(self, r)
     local c, kind = self.r + 3, self.shape
-    local size = self.size
-    local r = self.reduced and size or size * (0.32 + self.age * 0.075)
     for line = 3, 1, -2 do
         gfx.setLineWidth(line)
         gfx.setColor(line == 3 and gfx.kColorWhite or gfx.kColorBlack)
@@ -708,4 +718,16 @@ function BeatMark:draw()
             if kind == "double" then gfx.drawCircleAtPoint(c,c,r*0.68) end
         end
     end
+end
+
+function BeatMark:draw()
+    local r = self.shape == "dash" and 0 or self.reduced and self.size or self.size * (0.32 + self.age * 0.075)
+    if r ~= self.paintedRadius then
+        self.paintedRadius = r
+        gfx.pushContext(self.canvas)
+        gfx.clear(gfx.kColorClear)
+        paintMark(self, r)
+        gfx.popContext()
+    end
+    self.canvas:draw(0,0)
 end

@@ -257,3 +257,75 @@ SimTest.add("crates: the shield crate falls and gives the shield", function()
     SimTest.waitFrames(2)
     SimTest.expectEq(game.hud.values.perkText, "SHLD 15", "HUD shows the shield")
 end)
+
+SimTest.add("effects: precipitation resumes after heavy action and fog stays visible", function()
+    local game = setup()
+    local sky = game.sky
+    for _,kind in ipairs({"rain","snow","ash"}) do
+        sky:set(kind)
+        sky:update(true)
+        SimTest.expect(not sky.overlay:isVisible() and not sky.overlay:updatesEnabled(),kind.." paused")
+        sky:update(false)
+        SimTest.expect(sky.overlay:isVisible() and sky.overlay:updatesEnabled(),kind.." restored")
+        sky:update(true)
+    end
+    sky:set("fog")
+    sky:update(true)
+    SimTest.expect(sky.overlay:isVisible() and sky.overlay:updatesEnabled(),"fog stays active")
+end)
+
+SimTest.add("effects: trails and boss flashes clip cleanly at the left edge", function()
+    setup()
+    local function paint(mark, side, offset)
+        local im = gfx.image.new(side,side,gfx.kColorWhite)
+        gfx.pushContext(im)
+        gfx.setDrawOffset(offset,0)
+        mark:draw()
+        gfx.popContext()
+        return im
+    end
+    local function checkClip(mark, side, cut)
+        local clipped, full = paint(mark,side,-cut), paint(mark,side,0)
+        local visible = false
+        for y=0,side-1 do
+            for x=0,side-cut-1 do
+                local pixel = clipped:sample(x,y)
+                SimTest.expectEq(pixel,full:sample(x+cut,y),"same visible portion of "..mark.shape)
+                if pixel == gfx.kColorBlack then visible = true end
+            end
+        end
+        SimTest.expect(visible,"the stroke reaches the visible area")
+    end
+    local trail = BeatMark(0,100,"dash",5,3.54,1.58)
+    local flash = BeatMark(0,100,"split",14)
+    checkClip(trail,16,9)
+    checkClip(flash,34,19)
+    SimTest.waitFrames(6)
+    SimTest.expect(not inWorld(trail) and inWorld(flash),"trail expires first")
+    checkClip(flash,34,19)
+end)
+
+SimTest.add("effects: smoke keeps its displacement as frame cost changes", function()
+    local g = setup()
+    local puff = Smoke(100, 100)
+    for _, busy in ipairs({true, false, false, true, true, true}) do
+        g.busy = busy
+        puff:update()
+    end
+    SimTest.expect(math.abs(puff.y - 95.8) < 0.01, "six ticks of rise")
+    SimTest.expect(math.abs(puff.x - 100 - 6 * puff.drift) < 0.01, "six ticks of drift")
+    puff:remove()
+end)
+
+SimTest.add("animation: simple forward clips keep their last frame and transition", function()
+    local sprite = AnimatedSprite(Assets.imagetable("images/player"))
+    sprite:addState("run",nil,nil,{frames={2,3,3,4},tickStep=1,nextAnimation="stand"})
+    sprite:addState("stand",1,1)
+    sprite:changeState("run",true)
+    for _,expected in ipairs({3,3,4,1}) do
+        sprite:updateAnimation()
+        SimTest.expectEq(sprite:getCurrentFrameIndex(),expected,"displayed frame")
+    end
+    SimTest.expectEq(sprite.currentState,"stand","one-shot switches once")
+    sprite:remove()
+end)
